@@ -51,6 +51,7 @@ export class WorkflowController<TBlueprint, TVersion> {
   private loading: Promise<void> | null = null;
   private journalRevision: number | null = null;
   private journalConflict = false;
+  private pollError = false;
 
   constructor() {
     try {
@@ -71,7 +72,8 @@ export class WorkflowController<TBlueprint, TVersion> {
     return () => this.listeners.delete(listener);
   };
 
-  private publish(update: Partial<ControllerState<TBlueprint, TVersion>>) {
+  private publish(update: Partial<ControllerState<TBlueprint, TVersion>>, fromPoll = false) {
+    if (Object.hasOwn(update, "error")) this.pollError = fromPoll && update.error !== null;
     this.state = { ...this.state, ...update };
     for (const listener of this.listeners) listener();
   }
@@ -173,9 +175,14 @@ export class WorkflowController<TBlueprint, TVersion> {
       if (this.state.pending.length || this.state.saveState === "conflict" || this.state.busy) return;
       try {
         const response = await workflowRequest<WorkflowResponse<TBlueprint, TVersion>>();
-        if (!this.state.response || response.revision >= this.state.response.revision) this.publish({ response });
+        // A user can create a local draft while this read is in flight.
+        const current = this.getSnapshot();
+        if (current.pending.length || current.saveState === "conflict" || current.busy) return;
+        if (!this.state.response || response.revision >= this.state.response.revision) this.publish({ response, ...(this.pollError ? { error: null } : {}) });
       } catch (error) {
-        this.publish({ error: error instanceof Error ? error.message : "生成状态读取失败。" });
+        const current = this.getSnapshot();
+        if (current.pending.length || current.saveState === "conflict" || current.busy) return;
+        this.publish({ error: error instanceof Error ? error.message : "生成状态读取失败。" }, true);
       }
     });
   }

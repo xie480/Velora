@@ -66,6 +66,9 @@ test("workflow validation errors do not masquerade as storage revision conflicts
   assert.equal(controller.getSnapshot().saveState, "saved");
   assert.equal(controller.getSnapshot().pending.length, 0);
   assert.match(controller.getSnapshot().error ?? "", /审批/);
+  const actionError = controller.getSnapshot().error;
+  await controller.poll();
+  assert.equal(controller.getSnapshot().error, actionError, "successful reads must not erase an action validation error");
 });
 
 test("typing during an in-flight autosave retains the newer edit and advances revisions serially", async (context) => {
@@ -113,4 +116,87 @@ test("actions flush dirty fields before using the next authoritative revision", 
   assert.deepEqual(commands, ["edit", "select"]);
   assert.equal(controller.getSnapshot().response?.blueprint.value, "draft before selection");
   assert.equal(controller.getSnapshot().response?.revision, 2);
+});
+
+test("successful polling clears a previous network error and accepts the recovered server state", async (context) => {
+  const env = environment(); context.after(env.cleanup);
+  let unavailable = false;
+  globalThis.fetch = async () => {
+    if (unavailable) throw new Error("本机服务暂时无法连接");
+    return response(env.server);
+  };
+  const controller = env.createController(); await controller.initialize();
+  unavailable = true;
+  await controller.poll();
+  assert.match(controller.getSnapshot().error ?? "", /无法连接/);
+  unavailable = false;
+  env.server.revision = 1;
+  env.server.blueprint = { value: "recovered server content" };
+  await controller.poll();
+  assert.equal(controller.getSnapshot().error, null);
+  assert.equal(controller.getSnapshot().response?.revision, 1);
+  assert.equal(controller.getSnapshot().response?.blueprint.value, "recovered server content");
+  assert.equal(controller.getSnapshot().saveState, "saved");
+});
+
+test("polling preserves an unsaved draft and its save error", async (context) => {
+  const env = environment(); context.after(env.cleanup);
+  let reads = 0;
+  globalThis.fetch = async (_url, init) => {
+    if (init?.method) return response({ error: "草稿保存失败" }, 500);
+    reads += 1;
+    return response(env.server);
+  };
+  const controller = env.createController(); await controller.initialize();
+  controller.setDraft("value", { type: "edit", value: "retained unsaved draft" });
+  await assert.rejects(controller.flush());
+  await controller.poll();
+  assert.equal(reads, 1, "polling must not fetch or rebase an unsaved draft");
+  assert.equal(controller.getSnapshot().saveState, "failed");
+  assert.equal(controller.getSnapshot().error, "草稿保存失败");
+  assert.equal(controller.getSnapshot().pending[0].command.value, "retained unsaved draft");
+});
+
+test("polling preserves a revision conflict even when no draft is pending", async (context) => {
+  const env = environment(); context.after(env.cleanup);
+  let reads = 0;
+  globalThis.fetch = async (_url, init) => {
+    if (init?.method) return response({ error: "服务器已有新版本", errorCode: "REVISION_CONFLICT" }, 409);
+    reads += 1;
+    return response(env.server);
+  };
+  const controller = env.createController(); await controller.initialize();
+  await assert.rejects(controller.command({ type: "select", stageId: "characters", objectId: null }));
+  assert.equal(controller.getSnapshot().pending.length, 0);
+  await controller.poll();
+  assert.equal(reads, 1, "polling must wait for an explicit conflict decision");
+  assert.equal(controller.getSnapshot().saveState, "conflict");
+  assert.equal(controller.getSnapshot().error, "服务器已有新版本");
+});
+
+test("an in-flight poll cannot clear a newly created draft backup error or rebase its revision", async (context) => {
+  const env = environment(); context.after(env.cleanup);
+  let releaseRead: (() => void) | undefined;
+  let reportReadStarted: (() => void) | undefined;
+  const readStarted = new Promise<void>((resolve) => { reportReadStarted = resolve; });
+  const readRelease = new Promise<void>((resolve) => { releaseRead = resolve; });
+  let reading = false;
+  globalThis.fetch = async () => {
+    if (reading) { reportReadStarted!(); await readRelease; }
+    return response(env.server);
+  };
+  const controller = env.createController(); await controller.initialize();
+  reading = true;
+  const polling = controller.poll(); await readStarted;
+  env.storage.setItem = () => { throw new Error("Fixture storage unavailable"); };
+  controller.setDraft("value", { type: "edit", value: "new draft during polling" });
+  const draftError = controller.getSnapshot().error;
+  assert.ok(draftError);
+  env.server.revision = 1;
+  env.server.blueprint = { value: "another window's content" };
+  releaseRead!(); await polling;
+  assert.equal(controller.getSnapshot().error, draftError);
+  assert.equal(controller.getSnapshot().response?.revision, 0);
+  assert.equal(controller.getSnapshot().pending[0].command.value, "new draft during polling");
+  assert.equal(controller.getSnapshot().saveState, "dirty");
 });
