@@ -121,9 +121,11 @@ export function getFormFillTarget(
     // In Zod 4, object refinements retain the public .shape accessor.
     const object = storyInputSchema as unknown as z.ZodObject;
     const schema = z.object(Object.fromEntries(selected.map((field) => [field, requiredFieldSchema(object.shape[field])]))).strict();
+    // Fixed chapter counts are stored alongside input but belong to the later chapter stage.
+    const storyInput = Object.fromEntries(storyInputFields.map(({ key }) => [key, blueprint.storyInput[key]]));
     return {
       schema,
-      context: { storyInput: blueprint.storyInput, selectedFields: selected },
+      context: { storyInput, selectedFields: selected },
       prompt: "只辅助填写基础故事输入中的选中字段。允许从空表单开始；只返回选中字段的扁平 JSON patch。不得生成或修改卷章数量，不得从人物、结局、章节等后续创作推导并倒写基础设定。",
     };
   }
