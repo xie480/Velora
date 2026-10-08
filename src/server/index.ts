@@ -62,17 +62,24 @@ try {
   app.route("/api/providers", unavailableProviderRoutes);
 }
 
+let initializeWorkflow: (() => void) | undefined;
+let workflowReady = false;
+const guardedWorkflowRoutes = new Hono();
+guardedWorkflowRoutes.use("*", async (context, next) => {
+  if (!workflowReady) {
+    return context.json({ error: "SQLite 或本地 Blueprint 未能初始化，前置创作暂不可用。" }, 503);
+  }
+  await next();
+});
+
 try {
   const { workflowRoutes, recoverInterruptedWorkflow } = await import("./routes/workflow.js");
-  recoverInterruptedWorkflow();
-  app.route("/api/workflow", workflowRoutes);
+  initializeWorkflow = recoverInterruptedWorkflow;
+  guardedWorkflowRoutes.route("/", workflowRoutes);
 } catch {
-  const unavailableWorkflowRoutes = new Hono();
-  unavailableWorkflowRoutes.all("*", (context) =>
-    context.json({ error: "SQLite 或本地 Blueprint 未能初始化，前置创作暂不可用。" }, 503),
-  );
-  app.route("/api/workflow", unavailableWorkflowRoutes);
+  console.error("Workflow initialization failed; local diagnostics remain available.");
 }
+app.route("/api/workflow", guardedWorkflowRoutes);
 
 app.all("/api/*", (context) => context.json({ error: "API route not found." }, 404));
 
@@ -84,6 +91,16 @@ if (existsSync(clientIndex)) {
 }
 
 const server = serve({ fetch: app.fetch, hostname: host, port }, (address) => {
+  // Only the process that owns the API port may recover a persisted generation.
+  // Recovery is synchronous: requests and the readiness message follow this decision.
+  if (initializeWorkflow) {
+    try {
+      initializeWorkflow();
+      workflowReady = true;
+    } catch {
+      console.error("Workflow recovery failed; local diagnostics remain available.");
+    }
+  }
   console.info(`Project Chronicle local API listening at http://${host}:${address.port}`);
   preloadLocalEmbeddingModel();
 });
