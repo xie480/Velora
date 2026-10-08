@@ -24,7 +24,9 @@ export async function assertApiPortAvailable(port) {
 // Importing the preflight in tests must never start a watcher or access the user's database.
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
+    console.info(`检查本机 API 端口：127.0.0.1:${apiPort}`);
     await assertApiPortAvailable(apiPort);
+    console.info("端口检查通过，启动 API 开发监听。");
     const tsxEntry = resolve(dirname(require.resolve("tsx/package.json")), "dist/cli.mjs");
     const api = spawn(process.execPath, [tsxEntry, "watch", "--clear-screen=false", "--exclude", ".data/**", "--include", "src/server/**/*.ts", "--include", "src/shared/**/*.ts", "src/server/index.ts"], {
       stdio: "inherit",
