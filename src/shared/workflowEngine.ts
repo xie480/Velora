@@ -1,8 +1,8 @@
 import { z } from "zod";
 import {
   BLUEPRINT_SCHEMA_VERSION, allEntities, allowedReferenceEntities, blueprintSchema, entityStage, rebuildBlueprintDependencies, contentReferenceIds, contentSchemas,
-  emptyContent, entityApprovalErrors, entityFields, outlineItemSchema, reviewIssueSchema, stageIds, storyInputFields,
-  storyInputSchema, validateBlueprintStructure, workflowCommandSchema,
+  emptyContent, entityApprovalErrors, entityFields, missingRequiredStoryInputFields, outlineItemSchema, reviewIssueSchema, stageIds,
+  storyInputSchema, storyInputToBibleIntent, validateBlueprintStructure, workflowCommandSchema,
 } from "./workflow.js";
 import type {
   Blueprint, Content, EntityKind, OutlineItem, OutlinePlan, ReviewIssue,
@@ -236,6 +236,16 @@ export function applyWorkflowCommand(input: Blueprint, commandInput: WorkflowCom
   const blueprint = copy(input);
   if (command.type === "select") {
     if (command.objectId === "story-input" ? command.stageId !== "story" : command.objectId && command.objectId !== "blueprint-review" && !allEntities(blueprint).some((row) => row.id === command.objectId && entityStage(row.kind) === command.stageId) && !blueprint.workflowState.outlinePlans.some((row) => row.id === command.objectId && row.stageId === command.stageId)) throw new WorkflowError("所选对象与阶段不匹配");
+    if (command.objectId === blueprint.storyBible.id) {
+      const missing = missingRequiredStoryInputFields(blueprint.storyInput);
+      if (missing.length) throw new WorkflowError(`请先完成基础创作表单：${missing.map((field) => field.label).join("、")}`);
+      if (blueprint.storyBible.status === "DRAFT") throw new WorkflowError("请先生成 Story Bible，再进入设定审核。");
+      if (blueprint.storyBible.status === "GENERATING") {
+        blueprint.workflowState.currentStage = "story";
+        blueprint.workflowState.selectedObjectId = "story-input";
+        return blueprint;
+      }
+    }
     blueprint.workflowState.currentStage = command.stageId; blueprint.workflowState.selectedObjectId = command.objectId; return blueprint;
   }
   requireEditable(blueprint);
@@ -244,7 +254,13 @@ export function applyWorkflowCommand(input: Blueprint, commandInput: WorkflowCom
     if (changedCounts && command.input.volumeChapterCounts.length) configureStructure(blueprint, command.input.volumeChapterCounts);
     if (changedCounts && !command.input.volumeChapterCounts.length && blueprint.volumes.length) throw new WorkflowError("已有卷章结构，不能清空卷数；请使用卷章配置调整");
     blueprint.storyInput = command.input; blueprint.metadata.title = String(command.input.name || "未命名 Blueprint");
-    if (blueprint.storyBible.status !== "DRAFT") blueprint.storyBible.status = "NEEDS_REVIEW";
+    if (!["DRAFT", "GENERATING"].includes(blueprint.storyBible.status)) {
+      blueprint.storyBible.content = contentSchemas.storyBible.parse({ ...blueprint.storyBible.content, ...storyInputToBibleIntent(command.input) }) as Content;
+      blueprint.storyBible.status = "NEEDS_REVIEW";
+      blueprint.storyBible.userModified = true;
+      blueprint.storyBible.revision += 1;
+      blueprint.storyBible.reviewReasons = [...new Set([...blueprint.storyBible.reviewReasons, "基础创作表单已修改，Story Bible 已同步创作意图并需要重新审批"])];
+    }
     propagateReview(blueprint, [blueprint.storyBible.id], "基础故事输入已修改"); touch(blueprint, "story");
   } else if (command.type === "configureChapters") {
     configureStructure(blueprint, command.counts); propagateReview(blueprint, blueprint.volumes.map((row) => row.id), "卷章结构已修改"); touch(blueprint, "chapters");
@@ -334,7 +350,7 @@ export function assertCanGenerate(blueprint: Blueprint, targetId: string): void 
   const approvedPlan = outlineForEntity(blueprint, row);
   if (approvedPlan && approvedPlan.status !== "APPROVED") throw new WorkflowError("请先审批本阶段生成清单");
   if (row.kind === "storyBible") {
-    const missing = storyInputFields.filter((field) => field.required && !String(blueprint.storyInput[field.key] ?? "").trim());
+    const missing = missingRequiredStoryInputFields(blueprint.storyInput);
     if (missing.length) throw new WorkflowError(`请填写基础输入：${missing.map((field) => field.label).join("、")}`);
   }
 }
@@ -345,7 +361,9 @@ export function beginGeneration(input: Blueprint, targetId: string, token: strin
   const row = targetId === "blueprint-review" ? blueprint.workflowState.review : plan ?? findEntity(blueprint, targetId);
   blueprint.workflowState.activeGeneration = { token, targetId, startedAt: now(), previousStatus: row.status };
   blueprint.workflowState.generationError = null;
-  row.status = "GENERATING"; blueprint.workflowState.selectedObjectId = targetId; blueprint.metadata.updatedAt = now();
+  row.status = "GENERATING";
+  blueprint.workflowState.selectedObjectId = targetId === blueprint.storyBible.id ? "story-input" : targetId;
+  blueprint.metadata.updatedAt = now();
   return blueprint;
 }
 
@@ -362,14 +380,25 @@ export function getGenerationTarget(blueprint: Blueprint, targetId: string): { k
   const owner = plan ?? targetEntity;
   const targetStage: StageId = plan?.stageId ?? (targetEntity ? entityStage(targetEntity.kind) : "review");
   const { volumeChapterCounts: _counts, ...creativeInput } = blueprint.storyInput;
-  const inputContext = stageIndex(targetStage) < stageIndex("chapters") ? creativeInput : blueprint.storyInput;
+  const fixedChapterStructure = blueprint.volumes.map((volume) => ({
+    volumeId: volume.id,
+    volumeNumber: Number(volume.content.volumeNumber),
+    chapterNumbers: blueprint.chapters.filter((chapter) => chapter.parentId === volume.id).map((chapter) => Number(chapter.content.chapterNumber)),
+  }));
   const sourceRows = owner ? allowedReferenceEntities(blueprint, owner) : allEntities(blueprint);
   const scopes = blueprint.workflowState.outlinePlans.filter((scope) => stageIndex(scope.stageId) <= stageIndex(targetStage) && (scope.stageId !== "branches" || scope.stageId !== targetStage || scope.parentId === owner?.parentId));
-  const sharedContext = { storyInput: inputContext, approvedEntities: sourceRows.filter((row) => row.status === "APPROVED" && enabledEntity(blueprint, row)), outlineScopes: scopes.map((scope) => ({ id: scope.id, stageId: scope.stageId, parentId: scope.parentId, kind: plannedKinds[scope.stageId], items: scope.items })), constraints: "只进行游戏开始前的静态创作规划。正式 ID 引用只能从当前内容指向允许且已审批的前置对象，不得把后置结局、卷章、分支或系统绑定到前置设定。用户预设人物、事件、分支和结局的纯文字仍是创作意向，不是正式对象关联。未采用的可选草稿和已禁用人物不参与初始世界状态。禁止正文、对白、Runtime、Scene、Agent 或时间 Tick。" };
+  const sharedContext = {
+    ...(targetEntity?.kind === "storyBible" ? { storyInput: creativeInput } : {}),
+    ...(stageIndex(targetStage) >= stageIndex("chapters") ? { fixedChapterStructure } : {}),
+    approvedEntities: sourceRows.filter((row) => row.status === "APPROVED" && enabledEntity(blueprint, row)),
+    outlineScopes: scopes.map((scope) => ({ id: scope.id, stageId: scope.stageId, parentId: scope.parentId, kind: plannedKinds[scope.stageId], items: scope.items })),
+    constraints: "只进行游戏开始前的静态创作规划。后续创作的故事事实与用户约束以已审批 Story Bible 为准，并只引用上下文中允许且已审批的前置对象；不得把后置结局、卷章、分支或系统绑定到前置设定。必须保留并落实 Story Bible 中的预设人物和预设结局；预设事件、分支、必须内容和禁改设定应落实到合适的章节或分支详情。预设文字是创作要求，不是正式对象 ID 或引用。未采用的可选草稿和已禁用人物不参与初始世界状态。禁止正文、对白、Runtime、Scene、Agent 或时间 Tick。",
+  };
   if (targetId === "blueprint-review") return { kind: "review", schema: reviewResultSchema, context: { ...sharedContext, checks: runBlueprintChecks(blueprint) }, prompt: "检查故事、人物、结局、关键分支、伏笔和章节一致性。仅返回 issues；ERROR 是阻塞问题，WARNING 是风险，SUGGESTION 是优化建议。不要生成新的主要内容。" };
   if (plan) return { kind: "outline", schema: outlineResultSchema, context: { ...sharedContext, stageId: plan.stageId, parentId: plan.parentId, existingItems: plan.items }, prompt: `只规划 ${plan.name}，项目类型固定为 ${plannedKinds[plan.stageId]}，作用范围固定为当前阶段/章节。每个项目说明目的与引用，用户预设用 USER 来源，建议新增用 AI 来源。不生成详情，不返回 ID 或审批状态。分支可为空以表示本章无必要关键分支。系统可列 enabled=false 的不建议项目。` };
   const row = targetEntity!;
-  return { kind: "entity", schema: entityResultSchema(row.kind), context: { ...sharedContext, target: row, outline: outlineForEntity(blueprint, row), fields: entityFields[row.kind] }, prompt: `只生成 ${row.name} (${row.kind}) 这一个审批单元。返回 content，不改变名称、ID、父级、类型、清单或审批状态。填写所有必需字段，保持用户不可变事实。卷序号/章序号必须保持。关键分支每个选项包含实际效果；人物属性必须遵循其独立定义。如果确实发现需要新增清单项目，只能在可选 additionSuggestions 提出当前或前置阶段的独立建议，outlineId 必须取上下文中允许的已有清单作用范围，kind 必须匹配，source 必须 AI；不能提出后置阶段项目。不得返回项目 ID、详情或审批状态，不得直接扩张清单；用户先批准建议、再确认清单后才会创建草稿。` };
+  const storyBiblePrompt = row.kind === "storyBible" ? "根据基础创作表单生成完整 Story Bible；明确整理世界事实、规则、冲突和故事起点，并确保每项基础表单意图都保留在对应的 source 字段中。" : "";
+  return { kind: "entity", schema: entityResultSchema(row.kind), context: { ...sharedContext, target: row, outline: outlineForEntity(blueprint, row), fields: entityFields[row.kind] }, prompt: [storyBiblePrompt, `只生成 ${row.name} (${row.kind}) 这一个审批单元。返回 content，不改变名称、ID、父级、类型、清单或审批状态。填写所有必需字段，保持用户不可变事实。卷序号/章序号必须保持。关键分支每个选项包含实际效果；人物属性必须遵循其独立定义。如果确实发现需要新增清单项目，只能在可选 additionSuggestions 提出当前或前置阶段的独立建议，outlineId 必须取上下文中允许的已有清单作用范围，kind 必须匹配，source 必须 AI；不能提出后置阶段项目。不得返回项目 ID、详情或审批状态，不得直接扩张清单；用户先批准建议、再确认清单后才会创建草稿。`].filter(Boolean).join(" ") };
 }
 export function completeGeneration(input: Blueprint, targetId: string, result: unknown, token?: string): Blueprint {
   const active = input.workflowState.activeGeneration;
@@ -392,10 +421,23 @@ export function completeGeneration(input: Blueprint, targetId: string, result: u
     blueprint.characters = blueprint.characters.filter((row) => !previousIds.has(row.id)); blueprint.endings = blueprint.endings.filter((row) => !previousIds.has(row.id)); blueprint.criticalBranches = blueprint.criticalBranches.filter((row) => !previousIds.has(row.id)); blueprint.gameSystems = blueprint.gameSystems.filter((row) => !previousIds.has(row.id));
     plan.items = generated.items.map((item) => ({ ...item, id: newId(item.kind), userModified: false })); plan.revision += 1; plan.status = "PENDING_REVIEW"; plan.userModified = false; plan.reviewReasons = [];
     if (plan.stageId === "characters") {
-      for (const name of blueprint.storyInput.presetCharacters as string[]) {
-        const preset = plan.items.find((item) => item.name === name);
+      for (const requirement of blueprint.storyBible.content.presetCharacters as string[]) {
+        const presetText = requirement.trim();
+        if (!presetText) continue;
+        const name = presetText.split(/[:：]/, 1)[0].trim() || presetText;
+        const preset = plan.items.find((item) => item.name.trim() === name || item.name.trim() === presetText);
         if (preset) { preset.source = "USER"; preset.enabled = true; preset.required = true; }
-        else plan.items.unshift({ id: newId("character"), name, kind: "character", source: "USER", purpose: "用户预设人物，需保留并完善设定", required: true, enabled: true, relatedIds: [], userModified: false });
+        else plan.items.unshift({ id: newId("character"), name, kind: "character", source: "USER", purpose: `用户预设人物，需保留并完善设定。预设要求：${presetText}`, required: true, enabled: true, relatedIds: [], userModified: false });
+      }
+    }
+    if (plan.stageId === "endings") {
+      for (const requirement of blueprint.storyBible.content.presetEndings as string[]) {
+        const presetText = requirement.trim();
+        if (!presetText) continue;
+        const name = presetText.split(/[:：]/, 1)[0].trim() || presetText;
+        const preset = plan.items.find((item) => item.name.trim() === name || item.name.trim() === presetText);
+        if (preset) { preset.source = "USER"; preset.enabled = true; preset.required = true; }
+        else plan.items.unshift({ id: newId("ending"), name, kind: "ending", source: "USER", purpose: `用户预设结局，需保留并完善设定。预设要求：${presetText}`, required: true, enabled: true, relatedIds: [], userModified: false });
       }
     }
     validateOutline(blueprint, plan); touch(blueprint, plan.stageId);
@@ -403,7 +445,12 @@ export function completeGeneration(input: Blueprint, targetId: string, result: u
     const row = findEntity(blueprint, targetId);
     const parsed = entityResultSchema(row.kind).parse(result) as { content: Content; additionSuggestions?: z.infer<typeof generatedAdditionSchema>[] };
     if ((row.kind === "volume" && parsed.content.volumeNumber !== row.content.volumeNumber) || (row.kind === "chapter" && parsed.content.chapterNumber !== row.content.chapterNumber)) throw new WorkflowError("AI 输出不得改变固定卷章结构");
-    row.content = parsed.content as WorkflowEntity["content"]; row.revision += 1; row.status = "PENDING_REVIEW"; row.reviewReasons = [];
+    row.content = parsed.content as WorkflowEntity["content"];
+    if (row.kind === "storyBible") {
+      row.content = contentSchemas.storyBible.parse({ ...row.content, ...storyInputToBibleIntent(blueprint.storyInput) }) as Content;
+      blueprint.workflowState.selectedObjectId = row.id;
+    }
+    row.revision += 1; row.status = "PENDING_REVIEW"; row.reviewReasons = [];
     const contentErrors = requiredContentErrors(blueprint, row); if (contentErrors.length) throw new WorkflowError(`AI 生成内容不完整：${contentErrors.join("；")}`);
     if (blueprint.workflowState.additionSuggestions.length + (parsed.additionSuggestions?.length ?? 0) > 1000) throw new WorkflowError("新增建议已达到 1000 项上限，请先整理项目");
     for (const addition of parsed.additionSuggestions ?? []) {

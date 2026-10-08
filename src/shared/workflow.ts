@@ -37,7 +37,7 @@ const json = (key: string, label: string, required = false): FieldDefinition => 
 const number = (key: string, label: string): FieldDefinition => ({ key, label, type: "number", required: true });
 
 export const entityFields: Record<EntityKind, FieldDefinition[]> = {
-  storyBible: [text("premise", "Premise"), text("worldBackground", "世界背景"), list("worldRules", "世界规则", true), text("setting", "社会 / 科技 / 时代环境"), text("startingState", "故事起始状态"), text("mainConflict", "主要矛盾"), text("coreSecret", "核心秘密"), list("factions", "重要势力"), list("locations", "重要地点", true), list("themes", "核心主题", true), list("immutableFacts", "不可变事实", true), list("unrevealedInformation", "当前不可提前揭露的信息")],
+  storyBible: [text("sourceProjectName", "基础表单：项目名称"), text("sourceGenre", "基础表单：类型"), list("sourceTags", "基础表单：标签"), text("sourceOutline", "基础表单：故事大纲"), text("sourceBackground", "基础表单：背景", false), text("sourceWorldView", "基础表单：世界观", false), text("sourceEra", "基础表单：时代", false), list("sourceLocations", "基础表单：地点"), list("sourceThemes", "基础表单：核心主题"), text("sourceCoreConflict", "基础表单：核心冲突", false), text("sourceTone", "基础表单：故事基调", false), list("presetCharacters", "预设人物要求"), list("presetEvents", "预设事件要求"), list("presetBranches", "预设分支要求"), list("presetEndings", "预设结局要求"), list("requiredContent", "必须发生的内容"), list("forbiddenChanges", "禁止违背的设定"), text("sourceExpectedLength", "预计长度", false), text("sourceNotes", "其他创作要求", false), text("premise", "故事核心设定"), text("worldBackground", "世界背景"), list("worldRules", "世界规则", true), text("setting", "社会 / 科技 / 时代环境"), text("startingState", "故事起始状态"), text("mainConflict", "主要矛盾"), text("coreSecret", "核心秘密"), list("factions", "重要势力"), list("locations", "重要地点", true), list("themes", "核心主题", true), list("immutableFacts", "不可变事实", true), list("unrevealedInformation", "当前不可提前揭露的信息")],
   character: [text("basicProfile", "基础资料"), text("identity", "身份"), text("appearance", "外貌"), text("background", "背景"), text("family", "家庭", false), text("importantPast", "重要过去", false), text("personality", "性格"), list("values", "价值观", true), list("likes", "喜好"), list("dislikes", "厌恶"), text("desire", "欲望"), text("fear", "恐惧"), list("weaknesses", "弱点"), text("secret", "秘密", false), text("shortTermGoal", "短期目标"), text("longTermGoal", "长期目标"), text("behaviorStyle", "行为风格"), text("speechStyle", "谈吐风格"), list("commonExpressions", "常用表达"), list("forbiddenExpressions", "禁止表达"), text("emotions", "情绪表现"), text("initialAttitude", "对主角初始态度"), json("dynamicAttributes", "动态属性定义")],
   relationships: [text("summary", "关系总览"), json("relationships", "关系明细")],
   ending: [text("endingType", "类型：NORMAL / HAPPY / BAD / FAKE / TRUE / SECRET / SPECIAL"), text("outcome", "最终结果"), refs("characterIds", "涉及人物", "character", true), text("themeMeaning", "主题意义"), list("prerequisites", "必要剧情前提", true), list("relationshipRequirements", "人物关系要求"), list("requiredEvents", "必须发生事件"), list("forbiddenEvents", "必须避免事件"), list("flagRequirements", "Flag 要求"), list("informationRequirements", "信息要求"), list("itemRequirements", "道具要求"), list("setup", "前期铺垫", true), list("foreshadowing", "前期伏笔"), list("payoffs", "需要回收的内容"), list("routes", "对应路线", true)],
@@ -93,6 +93,39 @@ export const storyInputSchema: z.ZodType<StoryInput> = z.object({
   volumeChapterCounts: z.array(z.number().int().min(1).max(100)).max(30).default([]),
 }).strict().refine((value) => value.volumeChapterCounts.reduce((sum, n) => sum + n, 0) <= 500, "总章节数不能超过 500") as unknown as z.ZodType<StoryInput>;
 
+/** Keep every visible basic-form value in the approved Story Bible as an editable source-intent snapshot. */
+export function storyInputToBibleIntent(input: StoryInput): Record<string, unknown> {
+  return {
+    sourceProjectName: input.name,
+    sourceGenre: input.genre,
+    sourceTags: [...input.tags],
+    sourceOutline: input.outline,
+    sourceBackground: input.background,
+    sourceWorldView: input.worldView,
+    sourceEra: input.era,
+    sourceLocations: [...input.locations],
+    sourceThemes: [...input.themes],
+    sourceCoreConflict: input.coreConflict,
+    sourceTone: input.tone,
+    presetCharacters: [...input.presetCharacters],
+    presetEvents: [...input.presetEvents],
+    presetBranches: [...input.presetBranches],
+    presetEndings: [...input.presetEndings],
+    requiredContent: [...input.requiredContent],
+    forbiddenChanges: [...input.forbiddenChanges],
+    sourceExpectedLength: input.expectedLength,
+    sourceNotes: input.notes,
+  };
+}
+
+export function missingRequiredStoryInputFields(input: StoryInput): FieldDefinition[] {
+  return storyInputFields.filter((field) => {
+    if (!field.required) return false;
+    const value = input[field.key];
+    return Array.isArray(value) ? value.length === 0 : !String(value ?? "").trim();
+  });
+}
+
 export const entitySchema = z.object({ id: idSchema, kind: z.enum(entityKinds), parentId: idSchema.nullable(), name: shortText.min(1), status: z.enum(approvalStatuses), source: z.enum(["USER", "AI"]), userModified: z.boolean(), revision: z.number().int().min(0), dependencies: idList, reviewReasons: textList, content: z.record(z.string(), z.json()) }).strict().superRefine((value, context) => {
   const result = contentSchemas[value.kind].safeParse(value.content);
   if (!result.success) for (const issue of result.error.issues) context.addIssue({ code: "custom", path: ["content", ...issue.path], message: issue.message });
@@ -142,7 +175,7 @@ const legacyBlueprintSchema = blueprintSchema.extend({ schemaVersion: z.literal(
 /** Read old documents as a migrated projection. Callers retain immutable original snapshot bytes. */
 export function migrateBlueprint(data: unknown): unknown {
   const version = data && typeof data === "object" ? (data as { schemaVersion?: unknown }).schemaVersion : null;
-  if (version === BLUEPRINT_SCHEMA_VERSION) return data;
+  if (version === BLUEPRINT_SCHEMA_VERSION) return normalizeCurrentBlueprint(blueprintSchema.parse(data));
   if (version !== 1) throw new Error(`不支持此 Schema Version，当前支持 ${BLUEPRINT_SCHEMA_VERSION}，并可迁移旧版 1`);
   const legacy = legacyBlueprintSchema.parse(data);
   const changedItemIds = new Set<string>();
@@ -156,6 +189,7 @@ export function migrateBlueprint(data: unknown): unknown {
     return next;
   };
   const blueprint = blueprintSchema.parse({ ...legacy, schemaVersion: BLUEPRINT_SCHEMA_VERSION, workflowState: { ...legacy.workflowState, outlinePlans: legacy.workflowState.outlinePlans.map((plan) => ({ ...plan, items: plan.items.map((item) => convertItem(item, plan.id)) })), additionSuggestions: legacy.workflowState.additionSuggestions.map((suggestion) => ({ ...suggestion, item: convertItem(suggestion.item, suggestion.outlineId) })) } });
+  fillMissingStoryBibleIntent(blueprint);
   const active = blueprint.workflowState.activeGeneration;
   if (active) {
     const target = active.targetId === "blueprint-review" ? blueprint.workflowState.review : blueprint.workflowState.outlinePlans.find((plan) => plan.id === active.targetId) ?? allEntities(blueprint).find((entity) => entity.id === active.targetId);
@@ -211,7 +245,45 @@ export function migrateBlueprint(data: unknown): unknown {
     blueprint.workflowState.review.basedOnContentRevision = null;
     blueprint.workflowState.contentRevision += 1;
   }
-  return blueprintSchema.parse(blueprint);
+  return normalizeCurrentBlueprint(blueprintSchema.parse(blueprint));
+}
+
+function fillMissingStoryBibleIntent(blueprint: Blueprint): boolean {
+  const content = blueprint.storyBible.content as Record<string, unknown>;
+  const snapshot = storyInputToBibleIntent(blueprint.storyInput);
+  let changed = false;
+  for (const [key, value] of Object.entries(snapshot)) {
+    if (Object.hasOwn(content, key)) continue;
+    content[key] = value;
+    changed = true;
+  }
+  blueprint.storyBible.content = content as WorkflowEntity["content"];
+  return changed;
+}
+
+function normalizeCurrentBlueprint(blueprint: Blueprint): Blueprint {
+  const sourceIntentFieldsAdded = fillMissingStoryBibleIntent(blueprint);
+  for (const row of allEntities(blueprint)) row.content = contentSchemas[row.kind].parse(row.content) as WorkflowEntity["content"];
+  if (sourceIntentFieldsAdded && !["DRAFT", "GENERATING"].includes(blueprint.storyBible.status)) {
+    blueprint.storyBible.status = "NEEDS_REVIEW";
+    blueprint.storyBible.reviewReasons = [...new Set([...blueprint.storyBible.reviewReasons, "基础创作意图已纳入 Story Bible，请检查新增字段"])];
+    for (const row of allEntities(blueprint)) {
+      if (stageIds.indexOf(entityStage(row.kind)) > stageIds.indexOf("story") && row.status !== "DRAFT") {
+        row.status = "NEEDS_REVIEW";
+        row.reviewReasons = [...new Set([...row.reviewReasons, "Story Bible 字段已补全，请重新审核前置影响"])];
+      }
+    }
+    for (const plan of blueprint.workflowState.outlinePlans) {
+      if (stageIds.indexOf(plan.stageId) > stageIds.indexOf("story") && plan.status !== "DRAFT") {
+        plan.status = "NEEDS_REVIEW";
+        plan.reviewReasons = [...new Set([...plan.reviewReasons, "Story Bible 字段已补全，请重新审核前置影响"])];
+      }
+    }
+    for (const stage of stageIds) blueprint.workflowState.stageConfirmations[stage] = false;
+    if (blueprint.workflowState.review.status !== "DRAFT") blueprint.workflowState.review.status = "NEEDS_REVIEW";
+    blueprint.workflowState.review.basedOnContentRevision = null;
+  }
+  return blueprint;
 }
 function unknownFields(schema: z.ZodType, value: unknown, path = ""): string[] {
   const parsed = schema.safeParse(value);
@@ -233,7 +305,7 @@ export function previewImport(kind: "story" | "blueprint", raw: unknown): Import
     if (!result.success) return { valid: false, errors: result.error.issues.map((issue) => `${issue.path.join(".") || "JSON"}: ${issue.message}`), warnings: unknown.map((key) => `未知字段：${key}；请移除后重试`), summary: [] };
     if (kind === "story") {
       const input = result.data as StoryInput;
-      const missing = storyInputFields.filter((field) => field.required && !String(input[field.key] ?? "").trim()).map((field) => field.label);
+      const missing = missingRequiredStoryInputFields(input).map((field) => field.label);
       if (missing.length) return { valid: false, errors: [`缺少必填字段：${missing.join("、")}`], warnings: [], summary: [] };
       return { valid: true, errors: [], warnings: [], summary: [`名称：${input.name}`, `类型：${input.genre}`, `预设人物：${(input.presetCharacters as string[]).length}`, `卷数：${input.volumeChapterCounts.length}`], data: input };
     }

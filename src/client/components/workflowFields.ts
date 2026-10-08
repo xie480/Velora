@@ -46,6 +46,25 @@ const commonHints: FieldHints = {
 
 const entityHints: Record<EntityKind, FieldHints> = {
   storyBible: {
+    sourceProjectName: ["从基础创作表单保留的项目名称，后续阶段通过 Story Bible 读取，不再直接读取原始表单。", "灯塔谜案"],
+    sourceGenre: ["从基础创作表单保留的类型要求；后续创作应遵循该类型。", "都市悬疑"],
+    sourceTags: ["从基础创作表单保留的标签，每项一个。", "校园 / 友情 / 旧案"],
+    sourceOutline: ["原样保留基础创作表单中的故事大纲，作为 Story Bible 的创作依据。", "主角收到旧友来信后，在拆迁前调查十年前的失踪案。"],
+    sourceBackground: ["原样保留基础创作表单中的背景补充。", "小城正在拆除旧校舍，居民对当年事故各执一词。"],
+    sourceWorldView: ["原样保留基础创作表单中的世界观要求。", "现实城市，没有超自然现象。"],
+    sourceEra: ["原样保留基础创作表单中的时代要求。", "智能手机普及前的 2000 年代初"],
+    sourceLocations: ["原样保留基础创作表单中的地点要求；具体地点仍需整理进下方世界地点。", "旧校舍 / 邮局 / 山顶气象站"],
+    sourceThemes: ["原样保留基础创作表单中的主题要求；后续故事应持续回应这些主题。", "信任 / 记忆 / 选择的代价"],
+    sourceCoreConflict: ["原样保留基础创作表单中的核心冲突要求。", "公开真相会伤害主角最信任的朋友。"],
+    sourceTone: ["原样保留基础创作表单中的故事基调。", "克制、温暖，带有悬疑感"],
+    presetCharacters: ["基础创作表单中的预设人物要求；后续人物清单需要据此规划，不代表人物对象已经创建。", "林遥：事故亲历者，最初不愿谈起过去"],
+    presetEvents: ["基础创作表单中的预设事件要求；后续章节规划需要据此安排，不代表事件已经发生。", "主角在旧账本中发现被撕掉的一页"],
+    presetBranches: ["基础创作表单中的预设分支要求；后续分支阶段再创建正式分支对象。", "是否公开照片会改变林遥的信任路线"],
+    presetEndings: ["基础创作表单中的预设结局要求；后续结局阶段再创建正式结局对象。", "真结局：事故真相公开，主角与林遥共同承担后果"],
+    requiredContent: ["基础创作表单中要求必须出现的内容；后续各阶段应落实。", "必须解释开篇匿名信为何没有寄信地址"],
+    forbiddenChanges: ["基础创作表单中禁止 AI 违背的设定；后续 AI 不得推翻。", "事故必须有现实原因，不允许用梦境解释"],
+    sourceExpectedLength: ["基础创作表单中的预期规模，帮助后续规划控制内容体量。", "约 15 万字，游玩 8 小时"],
+    sourceNotes: ["基础创作表单中的其他要求，后续阶段可在此查阅。", "对白自然，避免长篇解释代替剧情推进"],
     premise: ["用简短设定概括主角、目标与核心阻力，是后续创作的共同起点。", "收到失踪旧友的来信后，主角必须在拆迁前找到十年前事故的真相。"],
     worldBackground: ["说明世界的历史背景与当下环境，作为后续章节的事实依据。", "旧研究所在事故后关闭，小城逐渐遗忘了那一天。"],
     worldRules: ["世界中稳定有效的规则，每条独立记录；后续内容不能随意推翻。", "停电期间的旧广播只能被事故亲历者听见"],
@@ -78,8 +97,8 @@ const entityHints: Record<EntityKind, FieldHints> = {
   initialWorldState: { initialTime: ["正式游戏开始前的时间起点。", "第 1 天，上午 8:00"], initialLocation: ["玩家开始所在的地点，必须属于已审批 Story Bible 地点。", "邮局"], accessibleLocations: ["开篇已经可以访问的地点；后续解锁地点不应提前放入。", "邮局"], characterLocations: ["分别设置已确定人物开篇所在的地点。", "林遥：邮局"], characterRelationships: ["记录开篇人物关系，与人物阶段关系总览保持一致。", "林遥对主角：礼貌疏远，信任 20"], characterAttributes: ["设置每个人物已定义动态属性的开篇数值，不添加新的属性名称。", "林遥 / trust = 20"], playerAttributes: ["记录玩家的初始能力或资源数值。", "insight = 10"], inventory: ["玩家开始已经持有的物品，一条一个。", "缺角照片"], publicInformation: ["开篇对玩家或公众已经公开的信息。", "旧校舍将在两周后拆除"], hiddenInformation: ["作者知道但开篇尚未公开的事实。", "账本的关键一页被委员会取走"], flags: ["初始标记可为文字、数值或是/否，用于表达故事起点。", "photo_verified = 否"], historicalEvents: ["游戏开始前已经发生的历史事件，不在运行时重新执行。", "十年前，研究所发生事故" ] },
 };
 
-const shortFields = new Set(["name", "genre", "era", "tone", "expectedLength", "identity", "appearance", "fear", "shortTermGoal", "longTermGoal", "initialAttitude", "storyPhase", "startTime", "duration", "initialTime", "initialLocation", "systemType", "endingType", "volumeNumber", "chapterNumber"]);
-const longFields = new Set(["outline", "worldView", "worldBackground", "premise", "summary", "background", "outcome", "startingState", "coreSecret"]);
+const shortFields = new Set(["name", "genre", "era", "tone", "expectedLength", "sourceProjectName", "sourceGenre", "sourceEra", "sourceTone", "sourceExpectedLength", "identity", "appearance", "fear", "shortTermGoal", "longTermGoal", "initialAttitude", "storyPhase", "startTime", "duration", "initialTime", "initialLocation", "systemType", "endingType", "volumeNumber", "chapterNumber"]);
+const longFields = new Set(["outline", "sourceOutline", "sourceBackground", "sourceWorldView", "sourceCoreConflict", "sourceNotes", "worldView", "worldBackground", "premise", "summary", "background", "outcome", "startingState", "coreSecret"]);
 export function fieldPresentation(kind: EntityKind | "storyInput", field: FieldDefinition): FieldPresentation {
   const hints = (kind === "storyInput" ? storyHints : entityHints[kind])[field.key] ?? commonHints[field.key];
   if (!hints) throw new Error(`缺少字段说明：${kind}.${field.key}`);

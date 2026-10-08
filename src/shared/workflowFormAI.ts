@@ -10,6 +10,7 @@ import {
   contentReferenceIds,
   contentSchemas,
   entityFields,
+  missingRequiredStoryInputFields,
   entityStage,
   outlineItemSchema,
   stageIds,
@@ -34,12 +35,6 @@ function existingEntity(blueprint: Blueprint, targetId: string): WorkflowEntity 
 
 function existingOutline(blueprint: Blueprint, targetId: string): OutlinePlan | undefined {
   return blueprint.workflowState.outlinePlans.find((plan) => plan.id === targetId);
-}
-
-function storyContext(blueprint: Blueprint, stage: string): Record<string, unknown> {
-  const input: Record<string, unknown> = { ...blueprint.storyInput };
-  if (stageIds.indexOf(stage as typeof stageIds[number]) < stageIds.indexOf("chapters")) delete input.volumeChapterCounts;
-  return input;
 }
 
 function adoptedReferences(blueprint: Blueprint, owner: WorkflowEntity | OutlinePlan): WorkflowEntity[] {
@@ -90,6 +85,11 @@ export function assertCanFormFill(blueprint: Blueprint, targetId: string): void 
   const plan = existingOutline(blueprint, targetId);
   const row = plan ? null : existingEntity(blueprint, targetId);
   const stage = plan ? plan.stageId : entityStage(row!.kind);
+  if (row?.kind === "storyBible") {
+    const missing = missingRequiredStoryInputFields(blueprint.storyInput);
+    if (missing.length) throw new WorkflowError(`请先完成基础创作表单：${missing.map((field) => field.label).join("、")}`);
+    if (["DRAFT", "GENERATING"].includes(row.status)) throw new WorkflowError("请先生成并完成 Story Bible，再使用 AI 修改设定。");
+  }
   for (const previous of stageIds.slice(0, stageIds.indexOf(stage))) {
     if (getStageStatus(blueprint, previous) !== "CONFIRMED") throw new WorkflowError("请先确认所有前置阶段，再填充当前对象。");
   }
@@ -123,7 +123,7 @@ export function getFormFillTarget(
     const schema = z.object(Object.fromEntries(selected.map((field) => [field, requiredFieldSchema(object.shape[field])]))).strict();
     return {
       schema,
-      context: { storyInput: storyContext(blueprint, "story"), selectedFields: selected },
+      context: { storyInput: blueprint.storyInput, selectedFields: selected },
       prompt: "只辅助填写基础故事输入中的选中字段。允许从空表单开始；只返回选中字段的扁平 JSON patch。不得生成或修改卷章数量，不得从人物、结局、章节等后续创作推导并倒写基础设定。",
     };
   }
@@ -138,7 +138,7 @@ export function getFormFillTarget(
     });
     return {
       schema,
-      context: { storyInput: storyContext(blueprint, plan.stageId), plan, selectedFields: selected, referenceEntities: adoptedReferences(blueprint, plan) },
+      context: { plan, selectedFields: selected, referenceEntities: adoptedReferences(blueprint, plan) },
       prompt: `只填写 ${plan.name} 中已有条目的选中列。返回 items，每项保留当前条目 id 且只返回所选列；每个已有条目恰好出现一次，不能增删、替换 ID、类型、来源或审批状态。名称指条目名称，不改变清单标题。不得使用后续阶段或未采用草稿的正式引用。用户审核后才会采用清单，不生成详情。`,
     };
   }
@@ -151,9 +151,8 @@ export function getFormFillTarget(
   const schema = z.object(shape).strict();
   const target = { id: row.id, kind: row.kind, parentId: row.parentId, name: row.name, content: row.content };
   const context = row.kind === "storyBible"
-    ? { storyInput: storyContext(blueprint, "story"), storyBible: target, selectedFields: selected }
+    ? { storyBible: target, selectedFields: selected }
     : {
-      storyInput: storyContext(blueprint, entityStage(row.kind)),
       target,
       selectedFields: selected,
       outline: ownerOutline(blueprint, row),
