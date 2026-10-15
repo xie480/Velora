@@ -31,10 +31,15 @@ export class WorkflowRequestError extends Error {
 }
 
 export async function workflowRequest<T>(path = "", init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_ROOT}${path}`, {
-    ...init,
-    headers: { Accept: "application/json", ...(init?.body ? { "Content-Type": "application/json" } : {}), ...init?.headers },
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${API_ROOT}${path}`, {
+      ...init,
+      headers: { Accept: "application/json", ...(init?.body ? { "Content-Type": "application/json" } : {}), ...init?.headers },
+    });
+  } catch {
+    throw new WorkflowRequestError("无法连接本机 Workflow 服务，未提交草稿已保留。请确认服务正在运行并检查网络后重试。", 0, "NETWORK_ERROR");
+  }
   const payload = await response.json().catch(() => ({})) as T & { error?: string; message?: string; errorCode?: string };
   if (!response.ok) throw new WorkflowRequestError(payload.error ?? payload.message ?? `请求失败（HTTP ${response.status}）`, response.status, payload.errorCode);
   return payload;
@@ -168,6 +173,27 @@ export class WorkflowController<TBlueprint, TVersion> {
   }
 
   command(command: Record<string, unknown>) { return this.mutate("/commands", { command }); }
+
+  /** Cancelling never submits drafts or grants permission to replay them against a newer document. */
+  cancelGeneration(expectedToken: string, tokenOf: (blueprint: TBlueprint) => string | null) {
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    return this.serial(async () => {
+      const keepDrafts = () => this.state.pending.length > 0;
+      try {
+        this.publish({ busy: true, ...(keepDrafts() ? { saveState: "conflict" as const } : {}), error: null });
+        this.journal();
+        const latest = await workflowRequest<WorkflowResponse<TBlueprint, TVersion>>();
+        this.publish({ response: latest });
+        if (tokenOf(latest.blueprint) !== expectedToken) throw new Error("当前生成任务已结束或被替换，已读取最新状态，没有取消其他任务。");
+        const response = await workflowRequest<WorkflowResponse<TBlueprint, TVersion>>("/cancel", {
+          method: "POST", body: JSON.stringify({ revision: latest.revision }),
+        });
+        this.publish({ response, busy: false, saveState: keepDrafts() ? "conflict" : "saved", error: keepDrafts() ? "生成已取消。本机未提交草稿仍保留，请检查差异后再决定是否应用。" : null });
+        this.journal();
+        return response;
+      } catch (error) { this.fail(error); throw error; }
+    });
+  }
 
   /** Polling never races queued writes or rebases a local draft silently. */
   poll() {

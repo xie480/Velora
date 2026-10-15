@@ -9,7 +9,7 @@ class LocalDraftStorage {
   removeItem(key: string) { this.values.delete(key); }
 }
 
-interface TestDocument { value: string }
+interface TestDocument { value: string; generationToken?: string | null }
 interface FakeServer { revision: number; blueprint: TestDocument; versions: never[] }
 function response(body: unknown, status = 200) { return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }); }
 
@@ -199,4 +199,94 @@ test("an in-flight poll cannot clear a newly created draft backup error or rebas
   assert.equal(controller.getSnapshot().response?.revision, 0);
   assert.equal(controller.getSnapshot().pending[0].command.value, "new draft during polling");
   assert.equal(controller.getSnapshot().saveState, "dirty");
+});
+
+test("cancelling uses the server revision without submitting or authorizing conflicted drafts", async (context) => {
+  const env = environment(); context.after(env.cleanup);
+  env.server.blueprint.generationToken = "task-a";
+  const writes: string[] = [];
+  globalThis.fetch = async (url, init) => {
+    if (!init?.method) return response(env.server);
+    writes.push(String(url));
+    assert.equal(url, "/api/workflow/cancel", "even invalid pending commands must never be flushed before cancellation");
+    assert.deepEqual(JSON.parse(String(init.body)), { revision: 3 });
+    env.server.revision += 1;
+    env.server.blueprint.generationToken = null;
+    return response(env.server);
+  };
+  const controller = env.createController(); await controller.initialize();
+  controller.setDraft("value", { type: "invalid-draft", value: "local draft" });
+  env.server.revision = 3;
+  env.server.blueprint.value = "another window's content";
+  await controller.cancelGeneration("task-a", (document) => document.generationToken ?? null);
+  assert.equal(controller.getSnapshot().response?.revision, 4);
+  assert.equal(controller.getSnapshot().response?.blueprint.value, "another window's content");
+  assert.equal(controller.getSnapshot().pending[0].command.value, "local draft");
+  assert.equal(controller.getSnapshot().saveState, "conflict");
+  await assert.rejects(controller.flush(), /冲突/);
+  const reopened = env.createController(); await reopened.initialize();
+  assert.equal(reopened.getSnapshot().saveState, "conflict", "refresh must not authorize replay after cancellation");
+  assert.deepEqual(writes, ["/api/workflow/cancel"]);
+});
+
+test("cancelling an older task never cancels a replacement task", async (context) => {
+  const env = environment(); context.after(env.cleanup);
+  env.server.blueprint.generationToken = "task-a";
+  let writes = 0;
+  globalThis.fetch = async (_url, init) => {
+    if (init?.method) { writes += 1; assert.fail("the replacement task must not be cancelled"); }
+    return response(env.server);
+  };
+  const controller = env.createController(); await controller.initialize();
+  env.server.revision = 2; env.server.blueprint.generationToken = "task-b";
+  await assert.rejects(controller.cancelGeneration("task-a", (document) => document.generationToken ?? null), /已结束或被替换/);
+  assert.equal(writes, 0);
+  assert.equal(controller.getSnapshot().response?.blueprint.generationToken, "task-b");
+  assert.equal(controller.getSnapshot().busy, false);
+});
+
+test("a cancellation revision race preserves drafts and requires an explicit conflict decision", async (context) => {
+  const env = environment(); context.after(env.cleanup);
+  env.server.blueprint.generationToken = "task-a";
+  globalThis.fetch = async (_url, init) => init?.method
+    ? response({ error: "生成状态已有新修改", errorCode: "REVISION_CONFLICT" }, 409)
+    : response(env.server);
+  const controller = env.createController(); await controller.initialize();
+  controller.setDraft("value", { type: "edit", value: "retained draft" });
+  await assert.rejects(controller.cancelGeneration("task-a", (document) => document.generationToken ?? null), /新修改/);
+  assert.equal(controller.getSnapshot().saveState, "conflict");
+  assert.equal(controller.getSnapshot().pending[0].command.value, "retained draft");
+  assert.equal(controller.getSnapshot().busy, false);
+});
+
+test("editing a conflicted draft stays local until the user explicitly applies the repaired content", async (context) => {
+  const env = environment(); context.after(env.cleanup);
+  let writes = 0; let allowApply = false;
+  globalThis.fetch = async (_url, init) => {
+    if (!init?.method) return response(env.server);
+    writes += 1;
+    if (!allowApply) return response({ error: "服务器已有新版本", errorCode: "REVISION_CONFLICT" }, 409);
+    const body = JSON.parse(String(init.body)) as { revision: number; command: { value: string } };
+    assert.equal(body.revision, env.server.revision);
+    env.server.blueprint.value = body.command.value; env.server.revision += 1;
+    return response(env.server);
+  };
+  const controller = env.createController(); await controller.initialize();
+  controller.setDraft("value", { type: "edit", value: "invalid draft" });
+  env.server.revision = 1;
+  await assert.rejects(controller.flush());
+  await controller.reloadKeepingDrafts();
+  controller.setDraft("value", { type: "edit", value: "repaired draft" });
+  assert.equal(controller.getSnapshot().saveState, "conflict");
+  assert.equal(controller.getSnapshot().pending[0].command.value, "repaired draft");
+  await new Promise((resolve) => setTimeout(resolve, 750));
+  await assert.rejects(controller.flush(), /冲突/);
+  assert.equal(writes, 1, "repairing fields must not schedule or authorize another POST");
+  assert.equal(env.server.blueprint.value, "saved");
+  allowApply = true;
+  await controller.applyRecoveredDrafts();
+  assert.equal(writes, 2);
+  assert.equal(env.server.blueprint.value, "repaired draft");
+  assert.equal(controller.getSnapshot().saveState, "saved");
+  assert.equal(controller.getSnapshot().pending.length, 0);
 });

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
-import { FormField, StructuredField } from "../src/client/components/WorkflowFieldEditors.tsx";
+import { FormField, StructuredField, TextEntries } from "../src/client/components/WorkflowFieldEditors.tsx";
 import { fieldPresentation } from "../src/client/components/workflowFields.ts";
 import { emptyContent, entityFields, entityKinds, storyInputFields } from "../src/shared/workflow.js";
 import type { EntityKind, FieldDefinition, WorkflowEntity } from "../src/shared/workflow.js";
@@ -147,6 +147,17 @@ test("every story and entity field has help/example metadata and renders through
           }));
         assert.ok(html, `${kind}.${field.key} should render`);
       }
+    }
+  });
+});
+
+test("text-list controls enforce the persisted item length and stop adding at capacity", () => {
+  withLocalStorage(() => {
+    for (const multiline of [false, true]) {
+      const html = renderToString(createElement(TextEntries, { label: "事件", value: Array.from({ length: 500 }, (_, index) => `事件 ${index}`), disabled: false, scope: `capacity-${multiline}`, example: "核对邮戳", multiline, onChange() {} }));
+      assert.equal((html.match(/maxLength="5000"/g) ?? []).length, 500);
+      assert.match(html, /<button class="quiet-button" type="button" disabled="">/);
+      assert.ok(html.includes("已达到项目上限"));
     }
   });
 });

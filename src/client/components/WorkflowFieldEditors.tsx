@@ -21,6 +21,8 @@ function canRenderStructured(field: FieldDefinition, value: unknown): boolean {
 }
 
 interface Entry { key: string; text: string }
+const MAX_TEXT_ENTRIES = 500;
+const MAX_ENTRY_LENGTH = 5000;
 export function TextEntries({ label, value, onChange, disabled, scope, example, multiline = false }: { label: string; value: string[]; onChange: (value: string[]) => void; disabled: boolean; scope: string; example: string; multiline?: boolean }) {
   const journal = `chronicle.workflow.list.${scope}`;
   const [rows, setRows] = useState<Entry[]>(() => {
@@ -44,6 +46,7 @@ export function TextEntries({ label, value, onChange, disabled, scope, example, 
     onChange(next.filter((row) => row.text.trim().length > 0).map((row) => row.text));
   }
   function add(after?: number) {
+    if (rows.length >= MAX_TEXT_ENTRIES) return;
     const row = { key: newKey(), text: "" };
     const next = [...rows]; next.splice(after === undefined ? next.length : after + 1, 0, row); commit(next);
     requestAnimationFrame(() => document.getElementById(`entry-${row.key}`)?.focus());
@@ -53,7 +56,7 @@ export function TextEntries({ label, value, onChange, disabled, scope, example, 
     const focus = next[Math.min(index, next.length - 1)];
     if (focus) requestAnimationFrame(() => document.getElementById(`entry-${focus.key}`)?.focus());
   }
-  return <div className="workflow-entries" ref={root}>{rows.map((row, index) => <div className="workflow-entry" key={row.key}><span className="workflow-entry__index">{index + 1}</span>{multiline ? <textarea id={`entry-${row.key}`} className="workflow-textarea workflow-textarea--entry" rows={2} value={row.text} disabled={disabled} placeholder={`例如：${example}`} aria-label={`${label}第 ${index + 1} 项`} onChange={(event) => commit(rows.map((item) => item.key === row.key ? { ...item, text: event.target.value } : item))} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); add(index); } }} /> : <input id={`entry-${row.key}`} className="workflow-input" value={row.text} disabled={disabled} placeholder={`例如：${example}`} aria-label={`${label}第 ${index + 1} 项`} onChange={(event) => commit(rows.map((item) => item.key === row.key ? { ...item, text: event.target.value } : item))} onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); add(index); } }} />}<button className="danger-icon-button" type="button" disabled={disabled} aria-label={`删除${label}第 ${index + 1} 项`} onClick={() => remove(row.key, index)}><Trash2 size={13} aria-hidden="true" /></button></div>)}<button className="quiet-button" type="button" disabled={disabled} onClick={() => add()}><Plus size={13} aria-hidden="true" />添加{label}</button><small className="workflow-entry-hint">Enter 添加下一项{multiline ? "，Shift + Enter 在本项换行" : ""}；空白草稿不会写入内容列表。</small></div>;
+  return <div className="workflow-entries" ref={root}>{rows.map((row, index) => <div className="workflow-entry" key={row.key}><span className="workflow-entry__index">{index + 1}</span>{multiline ? <textarea id={`entry-${row.key}`} className="workflow-textarea workflow-textarea--entry" rows={2} maxLength={MAX_ENTRY_LENGTH} value={row.text} disabled={disabled} placeholder={`例如：${example}`} aria-label={`${label}第 ${index + 1} 项`} onChange={(event) => commit(rows.map((item) => item.key === row.key ? { ...item, text: event.target.value } : item))} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); add(index); } }} /> : <input id={`entry-${row.key}`} className="workflow-input" maxLength={MAX_ENTRY_LENGTH} value={row.text} disabled={disabled} placeholder={`例如：${example}`} aria-label={`${label}第 ${index + 1} 项`} onChange={(event) => commit(rows.map((item) => item.key === row.key ? { ...item, text: event.target.value } : item))} onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); add(index); } }} />}<button className="danger-icon-button" type="button" disabled={disabled} aria-label={`删除${label}第 ${index + 1} 项`} onClick={() => remove(row.key, index)}><Trash2 size={13} aria-hidden="true" /></button></div>)}<button className="quiet-button" type="button" disabled={disabled || rows.length >= MAX_TEXT_ENTRIES} onClick={() => add()}><Plus size={13} aria-hidden="true" />添加{label}</button><small className="workflow-entry-hint">Enter 添加下一项{multiline ? "，Shift + Enter 在本项换行" : ""}；空白草稿不会写入内容列表。每项最多 5000 字，最多 500 项。{rows.length >= MAX_TEXT_ENTRIES ? "已达到项目上限，请先删除后再新增。" : ""}</small></div>;
 }
 
 export function ReferenceChoices({ label, value, candidates, onChange, disabled }: { label: string; value: string[]; candidates: WorkflowEntity[]; onChange: (value: string[]) => void; disabled: boolean }) {
