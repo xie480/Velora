@@ -158,6 +158,8 @@ test("未配置卷章时仍可规划人物，用户预设人物必须保留 USER
 test("卷全部审批后才逐章生成，第五阶段必须按本章人物和分支清单顺序", () => {
   let bp = completedCharacters([1, 1]);
   bp = approvePlan(bp, "outline-endings", planResult("ending")); bp = approve(bp, bp.endings[0].id); bp = confirm(bp, "endings");
+  assert.equal(bp.workflowState.currentStage, "chapters");
+  assert.equal(bp.workflowState.selectedObjectId, null, "确认结局后先进入独立卷章配置页");
   bp = approve(bp, bp.volumes[0].id);
   assert.throws(() => assertCanGenerate(bp, bp.chapters[0].id), /之前的必需/);
   bp = approve(bp, bp.volumes[1].id);

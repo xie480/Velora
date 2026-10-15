@@ -362,7 +362,7 @@ export function applyWorkflowCommand(input: Blueprint, commandInput: WorkflowCom
     requirePrecedingStages(blueprint, command.stageId);
     if (!stageComplete(blueprint, command.stageId)) throw new WorkflowError("所有必需内容与清单审批完成后才能确认阶段");
     blueprint.workflowState.stageConfirmations[command.stageId] = true;
-    const next = stageIds[stageIndex(command.stageId) + 1]; if (next) { blueprint.workflowState.currentStage = next; blueprint.workflowState.selectedObjectId = stageSequence(blueprint, next)[0]?.id ?? (next === "review" ? "blueprint-review" : null); }
+    const next = stageIds[stageIndex(command.stageId) + 1]; if (next) { blueprint.workflowState.currentStage = next; blueprint.workflowState.selectedObjectId = next === "chapters" ? null : stageSequence(blueprint, next)[0]?.id ?? (next === "review" ? "blueprint-review" : null); }
     blueprint.metadata.updatedAt = now();
   } else if (command.type === "approveReview") {
     requirePrecedingStages(blueprint, "review");
