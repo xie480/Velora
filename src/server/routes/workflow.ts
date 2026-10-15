@@ -13,6 +13,7 @@ import {
   workflowCommandSchema,
 } from "../../shared/workflow.js";
 import type { Blueprint, StoryInput } from "../../shared/workflow.js";
+import { evaluateWorkflowPromptBudget, formatWorkflowValidationIssues, safeWorkflowValidationIssues } from "../../shared/workflowContext.js";
 import { beginFormFill, completeFormFill, getFormFillTarget } from "../../shared/workflowFormAI.js";
 import {
   applyWorkflowCommand,
@@ -37,7 +38,6 @@ import {
 import { requestStructuredWorkflowOutput, WorkflowAIError } from "../services/workflowAI.js";
 
 const payloadEnvelopeBytes = 64 * 1024;
-const maxPromptBytes = 2 * 1024 * 1024;
 const revisionSchema = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const targetIdSchema = z.string().min(1).max(100).regex(/^[a-zA-Z0-9_-]+$/);
 const commandInputSchema = z.object({ revision: revisionSchema, command: workflowCommandSchema }).strict();
@@ -117,7 +117,10 @@ export function createWorkflowRoutes(requestOutput: GenerationRequester = reques
       if (current.blueprint.workflowState.contentRevision !== contentRevision) throw new WorkflowAIError("前置内容已有新修改，过期 AI 结果已丢弃，请重新发起。");
       const schema = customCompletion?.schema ?? getGenerationTarget(current.blueprint, targetId).schema;
       const parsed = schema.safeParse(output);
-      if (!parsed.success) throw new WorkflowAIError("AI 内容未通过当前对象的 Schema 校验，未写入未知字段或不完整内容，请重试。");
+      if (!parsed.success) {
+        const details = formatWorkflowValidationIssues(safeWorkflowValidationIssues(schema, parsed.error));
+        throw new WorkflowAIError(`AI 内容未通过当前对象的 Schema 校验（${details}），未写入未知字段或不完整内容，请按字段路径核对后重试。`);
+      }
       const next = customCompletion
         ? customCompletion.complete(current.blueprint, parsed.data)
         : completeGeneration(current.blueprint, targetId, parsed.data, token);
@@ -168,8 +171,9 @@ export function createWorkflowRoutes(requestOutput: GenerationRequester = reques
       body.data.mode === "revise" ? "本次为根据意见修订：保留未受影响的已有内容，只返回当前对象的完整新版本。" : "本次只生成当前请求的一项内容。",
       body.data.instructions ? `用户修改意见（不改变输出 Schema 和已确认生成清单）：\n${body.data.instructions}` : "",
     ].filter(Boolean).join("\n\n");
-    if (Buffer.byteLength(prompt, "utf8") > maxPromptBytes) {
-      return context.json({ error: "当前生成上下文超过 2 MiB，请缩减内容后重试。" }, 413);
+    const budget = evaluateWorkflowPromptBudget(prompt, process.env.WORKFLOW_INPUT_TOKEN_BUDGET);
+    if (!budget.allowed) {
+      return context.json({ error: budget.error, errorCode: budget.errorCode, contextBudget: budget.usage ?? null }, budget.status);
     }
     const result = saveWorkingBlueprint(current.revision, next);
     const controller = new AbortController();
@@ -198,8 +202,9 @@ export function createWorkflowRoutes(requestOutput: GenerationRequester = reques
       `当前或前置创作上下文：\n${JSON.stringify(target.context)}`,
       `用户填充要求：\n${body.data.prompt}`,
     ].join("\n\n");
-    if (Buffer.byteLength(prompt, "utf8") > maxPromptBytes) {
-      return context.json({ error: "当前填充上下文超过 2 MiB，请缩减内容后重试。" }, 413);
+    const budget = evaluateWorkflowPromptBudget(prompt, process.env.WORKFLOW_INPUT_TOKEN_BUDGET);
+    if (!budget.allowed) {
+      return context.json({ error: budget.error, errorCode: budget.errorCode, contextBudget: budget.usage ?? null }, budget.status);
     }
     const result = saveWorkingBlueprint(current.revision, next);
     const controller = new AbortController();

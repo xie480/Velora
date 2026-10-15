@@ -18,6 +18,8 @@ import {
   storyInputSchema,
 } from "./workflow.js";
 import type { Blueprint, FieldDefinition, OutlinePlan, StoryInput, WorkflowEntity } from "./workflow.js";
+import { fullEntityContext, outlineContext, referenceContext, WORKFLOW_CONTEXT_GUIDANCE } from "./workflowContext.js";
+import { getStoryRequirements } from "./workflowQuality.js";
 import {
   applyWorkflowCommand,
   getStageStatus,
@@ -125,7 +127,7 @@ export function getFormFillTarget(
     const storyInput = Object.fromEntries(storyInputFields.map(({ key }) => [key, blueprint.storyInput[key]]));
     return {
       schema,
-      context: { storyInput, selectedFields: selected },
+      context: { storyInput, selectedFields: selected, contextPolicy: WORKFLOW_CONTEXT_GUIDANCE },
       prompt: "只辅助填写基础故事输入中的选中字段。允许从空表单开始；只返回选中字段的扁平 JSON patch。不得生成或修改卷章数量，不得从人物、结局、章节等后续创作推导并倒写基础设定。",
     };
   }
@@ -140,7 +142,7 @@ export function getFormFillTarget(
     });
     return {
       schema,
-      context: { plan, selectedFields: selected, referenceEntities: adoptedReferences(blueprint, plan) },
+      context: { plan: outlineContext(plan), selectedFields: selected, referenceEntities: referenceContext(blueprint, plan, adoptedReferences(blueprint, plan)), contextPolicy: WORKFLOW_CONTEXT_GUIDANCE },
       prompt: `只填写 ${plan.name} 中已有条目的选中列。返回 items，每项保留当前条目 id 且只返回所选列；每个已有条目恰好出现一次，不能增删、替换 ID、类型、来源或审批状态。名称指条目名称，不改变清单标题。不得使用后续阶段或未采用草稿的正式引用。用户审核后才会采用清单，不生成详情。`,
     };
   }
@@ -151,14 +153,17 @@ export function getFormFillTarget(
   if (selected.includes("name")) shape.name = z.string().trim().min(1).max(300);
   if (contentFields.length) shape.content = z.object(Object.fromEntries(contentFields.map((field) => [field, requiredFieldSchema(contentSchemas[row.kind].shape[field])]))).strict();
   const schema = z.object(shape).strict();
-  const target = { id: row.id, kind: row.kind, parentId: row.parentId, name: row.name, content: row.content };
+  const target = fullEntityContext(row);
+  const outline = ownerOutline(blueprint, row);
   const context = row.kind === "storyBible"
-    ? { storyBible: target, selectedFields: selected }
+    ? { storyBible: target, selectedFields: selected, contextPolicy: WORKFLOW_CONTEXT_GUIDANCE }
     : {
       target,
       selectedFields: selected,
-      outline: ownerOutline(blueprint, row),
-      referenceEntities: adoptedReferences(blueprint, row),
+      outline: outline ? outlineContext(outline, "summary") : undefined,
+      referenceEntities: referenceContext(blueprint, row, adoptedReferences(blueprint, row)),
+      ...(stageIds.indexOf(entityStage(row.kind)) >= stageIds.indexOf("chapters") ? { requirementCatalog: getStoryRequirements(blueprint) } : {}),
+      contextPolicy: WORKFLOW_CONTEXT_GUIDANCE,
     };
   return {
     schema,

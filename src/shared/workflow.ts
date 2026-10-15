@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { requirementEvidenceErrors, requirementEvidenceListSchema } from "./workflowQuality.js";
 
 export const BLUEPRINT_SCHEMA_VERSION = 2;
 export const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
@@ -76,10 +77,14 @@ const overrides: Partial<Record<EntityKind, Record<string, z.ZodType>>> = {
     flags: z.record(idSchema, z.union([z.string(), z.number(), z.boolean()])).default({}),
   },
 };
-export const contentSchemas = Object.fromEntries(entityKinds.map((kind) => [kind, z.object(Object.fromEntries(entityFields[kind].map((field) => {
-  const schema = overrides[kind]?.[field.key] ?? (field.type === "text" ? prose.default("") : field.type === "textList" ? textList.default([]) : field.type === "referenceList" ? idList.default([]) : field.type === "number" ? z.number().int().min(1).max(500).default(1) : z.record(z.string(), z.json()).default({}));
-  return [field.key, schema];
-}))).strict()])) as Record<EntityKind, z.ZodObject>;
+export const contentSchemas = Object.fromEntries(entityKinds.map((kind) => {
+  const shape = Object.fromEntries(entityFields[kind].map((field) => {
+    const schema = overrides[kind]?.[field.key] ?? (field.type === "text" ? prose.default("") : field.type === "textList" ? textList.default([]) : field.type === "referenceList" ? idList.default([]) : field.type === "number" ? z.number().int().min(1).max(500).default(1) : z.record(z.string(), z.json()).default({}));
+    return [field.key, schema];
+  }));
+  if (kind === "chapter" || kind === "criticalBranch") shape.requirementEvidence = requirementEvidenceListSchema.default([]);
+  return [kind, z.object(shape).strict()];
+})) as Record<EntityKind, z.ZodObject>;
 export function emptyContent(kind: EntityKind): Content { return contentSchemas[kind].parse({}) as Content; }
 
 export const storyInputFields: FieldDefinition[] = [text("name", "名称"), text("genre", "类型"), list("tags", "标签"), text("outline", "大纲"), text("background", "背景", false), text("worldView", "世界观", false), text("era", "时代", false), list("locations", "地点"), list("themes", "核心主题"), text("coreConflict", "核心冲突", false), text("tone", "故事基调", false), list("presetCharacters", "预设人物"), list("presetEvents", "预设事件"), list("presetBranches", "预设分支"), list("presetEndings", "预设结局"), list("requiredContent", "必须发生内容"), list("forbiddenChanges", "禁止 AI 违背的设定"), text("expectedLength", "预计长度", false), text("notes", "其他说明", false)];
@@ -334,6 +339,16 @@ export function allEntities(blueprint: Blueprint): WorkflowEntity[] {
   return [blueprint.storyBible, ...blueprint.characters, ...(blueprint.relationships ? [blueprint.relationships] : []), ...blueprint.endings, ...blueprint.volumes, ...blueprint.chapters, ...blueprint.chapterCharacterPlans, ...blueprint.criticalBranches, ...blueprint.gameSystems, ...(blueprint.initialWorldState ? [blueprint.initialWorldState] : [])];
 }
 export type ReferenceOwner = WorkflowEntity | OutlinePlan;
+/** Persisted array order is not narrative order; missing chapters/parents have no valid position. */
+export function chapterOrderKey(blueprint: Blueprint, chapterId: string): readonly [number, number] | null {
+  const chapter = blueprint.chapters.find((row) => row.id === chapterId && row.kind === "chapter");
+  const volume = chapter ? blueprint.volumes.find((row) => row.id === chapter.parentId && row.kind === "volume") : undefined;
+  if (!chapter || !volume) return null;
+  const volumeNumber = volume.content.volumeNumber;
+  const chapterNumber = chapter.content.chapterNumber;
+  if (typeof volumeNumber !== "number" || !Number.isInteger(volumeNumber) || volumeNumber < 1 || typeof chapterNumber !== "number" || !Number.isInteger(chapterNumber) || chapterNumber < 1) return null;
+  return [volumeNumber, chapterNumber];
+}
 /** Formal references flow from an authoring unit to its established prerequisites. */
 export function canReferenceEntity(blueprint: Blueprint, owner: ReferenceOwner, target: WorkflowEntity): boolean {
   if (owner.id === target.id) return false;
@@ -343,7 +358,13 @@ export function canReferenceEntity(blueprint: Blueprint, owner: ReferenceOwner, 
   if (targetStage !== ownerStage) return false;
   if ("stageId" in owner) return owner.stageId === "branches" && target.kind === "chapterCharacterPlan" && target.parentId === owner.parentId;
   if (owner.kind === "relationships") return target.kind === "character";
-  if (owner.kind === "chapter") return target.kind === "volume" || (target.kind === "chapter" && blueprint.chapters.findIndex((row) => row.id === target.id) >= 0 && blueprint.chapters.findIndex((row) => row.id === target.id) < blueprint.chapters.findIndex((row) => row.id === owner.id));
+  if (owner.kind === "chapter") {
+    if (target.kind === "volume") return true;
+    if (target.kind !== "chapter") return false;
+    const current = chapterOrderKey(blueprint, owner.id);
+    const previous = chapterOrderKey(blueprint, target.id);
+    return !!current && !!previous && (previous[0] < current[0] || (previous[0] === current[0] && previous[1] < current[1]));
+  }
   if (owner.kind === "criticalBranch") return target.kind === "chapterCharacterPlan" && target.parentId === owner.parentId;
   return owner.kind === "initialWorldState" && target.kind === "gameSystem";
 }
@@ -432,6 +453,7 @@ export function entityApprovalErrors(blueprint: Blueprint, entity: WorkflowEntit
       for (const key of Object.keys(characterAttributes[character.id] ?? {})) if (!definitions.some((definition) => definition.key === key)) errors.push(`${character.name} 未定义动态属性 ${key}`);
     }
   }
+  errors.push(...requirementEvidenceErrors(blueprint, entity));
   return [...new Set(errors)];
 }
 /** Referential validation also runs for imports, where approval metadata is untrusted. */

@@ -1,9 +1,11 @@
 import { z } from "zod";
+import { boundedReviewIssues, getStoryRequirements, runNarrativeQualityChecks } from "./workflowQuality.js";
 import {
   BLUEPRINT_SCHEMA_VERSION, allEntities, allowedReferenceEntities, blueprintSchema, entityStage, rebuildBlueprintDependencies, contentReferenceIds, contentSchemas,
   emptyContent, entityApprovalErrors, entityFields, missingRequiredStoryInputFields, outlineItemSchema, reviewIssueSchema, stageIds,
   storyInputSchema, storyInputToBibleIntent, validateBlueprintStructure, workflowCommandSchema,
 } from "./workflow.js";
+import { fullEntityContext, outlineContext, referenceContext, WORKFLOW_CONTEXT_GUIDANCE } from "./workflowContext.js";
 import type {
   Blueprint, Content, EntityKind, OutlineItem, OutlinePlan, ReviewIssue,
   StageId, StageStatus, WorkflowCommand, WorkflowEntity,
@@ -394,16 +396,19 @@ export function getGenerationTarget(blueprint: Blueprint, targetId: string): { k
   const scopes = blueprint.workflowState.outlinePlans.filter((scope) => stageIndex(scope.stageId) <= stageIndex(targetStage) && (scope.stageId !== "branches" || scope.stageId !== targetStage || scope.parentId === owner?.parentId));
   const sharedContext = {
     ...(targetEntity?.kind === "storyBible" ? { storyInput: creativeInput } : {}),
-    ...(stageIndex(targetStage) >= stageIndex("chapters") ? { fixedChapterStructure } : {}),
-    approvedEntities: sourceRows.filter((row) => row.status === "APPROVED" && enabledEntity(blueprint, row)),
-    outlineScopes: scopes.map((scope) => ({ id: scope.id, stageId: scope.stageId, parentId: scope.parentId, kind: plannedKinds[scope.stageId], items: scope.items })),
+    ...(stageIndex(targetStage) >= stageIndex("chapters") ? { fixedChapterStructure, requirementCatalog: getStoryRequirements(blueprint) } : {}),
+    approvedEntities: referenceContext(blueprint, owner, sourceRows.filter((row) => row.status === "APPROVED" && enabledEntity(blueprint, row)), targetId === "blueprint-review" ? "review" : "authoring"),
+    outlineScopes: scopes.map((scope) => ({ ...outlineContext(scope, targetId === "blueprint-review" ? "full" : "summary"), kind: plannedKinds[scope.stageId] })),
+    contextPolicy: WORKFLOW_CONTEXT_GUIDANCE,
     constraints: "只进行游戏开始前的静态创作规划。后续创作的故事事实与用户约束以已审批 Story Bible 为准，并只引用上下文中允许且已审批的前置对象；不得把后置结局、卷章、分支或系统绑定到前置设定。必须保留并落实 Story Bible 中的预设人物和预设结局；预设事件、分支、必须内容和禁改设定应落实到合适的章节或分支详情。预设文字是创作要求，不是正式对象 ID 或引用。未采用的可选草稿和已禁用人物不参与初始世界状态。禁止正文、对白、Runtime、Scene、Agent 或时间 Tick。",
   };
   if (targetId === "blueprint-review") return { kind: "review", schema: reviewResultSchema, context: { ...sharedContext, checks: runBlueprintChecks(blueprint) }, prompt: "检查故事、人物、结局、关键分支、伏笔和章节一致性。仅返回 issues；ERROR 是阻塞问题，WARNING 是风险，SUGGESTION 是优化建议。不要生成新的主要内容。" };
-  if (plan) return { kind: "outline", schema: outlineResultSchema, context: { ...sharedContext, stageId: plan.stageId, parentId: plan.parentId, existingItems: plan.items }, prompt: `只规划 ${plan.name}，项目类型固定为 ${plannedKinds[plan.stageId]}，作用范围固定为当前阶段/章节。每个项目说明目的与引用，用户预设用 USER 来源，建议新增用 AI 来源。不生成详情，不返回 ID 或审批状态。分支可为空以表示本章无必要关键分支。系统可列 enabled=false 的不建议项目。` };
+  if (plan) return { kind: "outline", schema: outlineResultSchema, context: { ...sharedContext, stageId: plan.stageId, parentId: plan.parentId, existingItems: outlineContext(plan).items }, prompt: `只规划 ${plan.name}，项目类型固定为 ${plannedKinds[plan.stageId]}，作用范围固定为当前阶段/章节。每个项目说明目的与引用，用户预设用 USER 来源，建议新增用 AI 来源。不生成详情，不返回 ID 或审批状态。分支可为空以表示本章无必要关键分支。系统可列 enabled=false 的不建议项目。` };
   const row = targetEntity!;
   const storyBiblePrompt = row.kind === "storyBible" ? "根据基础创作表单生成完整 Story Bible；明确整理世界事实、规则、冲突和故事起点，并确保每项基础表单意图都保留在对应的 source 字段中。" : "";
-  return { kind: "entity", schema: entityResultSchema(row.kind), context: { ...sharedContext, target: row, outline: outlineForEntity(blueprint, row), fields: entityFields[row.kind] }, prompt: [storyBiblePrompt, `只生成 ${row.name} (${row.kind}) 这一个审批单元。返回 content，不改变名称、ID、父级、类型、清单或审批状态。填写所有必需字段，保持用户不可变事实。卷序号/章序号必须保持。关键分支每个选项包含实际效果；人物属性必须遵循其独立定义。如果确实发现需要新增清单项目，只能在可选 additionSuggestions 提出当前或前置阶段的独立建议，outlineId 必须取上下文中允许的已有清单作用范围，kind 必须匹配，source 必须 AI；不能提出后置阶段项目。不得返回项目 ID、详情或审批状态，不得直接扩张清单；用户先批准建议、再确认清单后才会创建草稿。`].filter(Boolean).join(" ") };
+  const ownerOutline = outlineForEntity(blueprint, row);
+  const evidencePrompt = ["chapter", "criticalBranch"].includes(row.kind) ? "完整 content 必须包含 requirementEvidence（允许空数组）；证据条目只能使用 requirementCatalog 中真实的要求 id、要求原文快照和当前对象具体落实或核对的依据。记录依据不代表语义已经自动验证，不得伪造落实结论。" : "";
+  return { kind: "entity", schema: entityResultSchema(row.kind), context: { ...sharedContext, target: fullEntityContext(row), outline: ownerOutline ? outlineContext(ownerOutline, "summary") : undefined, fields: entityFields[row.kind] }, prompt: [storyBiblePrompt, `只生成 ${row.name} (${row.kind}) 这一个审批单元。返回包含全部已定义字段的完整 content，不改变名称、ID、父级、类型、清单或审批状态。保持用户不可变事实。卷序号/章序号必须保持。关键分支每个选项包含实际效果；人物属性必须遵循其独立定义。如果确实发现需要新增清单项目，只能在可选 additionSuggestions 提出当前或前置阶段的独立建议，outlineId 必须取上下文中允许的已有清单作用范围，kind 必须匹配，source 必须 AI；不能提出后置阶段项目。不得返回项目 ID、详情或审批状态，不得直接扩张清单；用户先批准建议、再确认清单后才会创建草稿。`, evidencePrompt].filter(Boolean).join(" ") };
 }
 export function completeGeneration(input: Blueprint, targetId: string, result: unknown, token?: string): Blueprint {
   const active = input.workflowState.activeGeneration;
@@ -415,7 +420,7 @@ export function completeGeneration(input: Blueprint, targetId: string, result: u
     const issues = generated.issues.map((issue) => ({ ...issue, id: newId("issue") }));
     const ids = new Set(allEntities(blueprint).map((row) => row.id));
     if (issues.some((issue) => issue.entityIds.some((id) => !ids.has(id)))) throw new WorkflowError("检查报告引用不存在的实体");
-    blueprint.workflowState.review = { status: "PENDING_REVIEW", basedOnContentRevision: blueprint.workflowState.contentRevision, issues: [...runBlueprintChecks(blueprint), ...issues], reviewedAt: now() };
+    blueprint.workflowState.review = { status: "PENDING_REVIEW", basedOnContentRevision: blueprint.workflowState.contentRevision, issues: boundedReviewIssues([...runBlueprintChecks(blueprint), ...issues]), reviewedAt: now() };
   } else if (plan) {
     const generated = outlineResultSchema.parse(result);
     if (generated.items.some((item) => item.kind !== plannedKinds[plan.stageId])) throw new WorkflowError("AI 规划输出越过了本阶段类型范围");
@@ -509,10 +514,9 @@ export function runBlueprintChecks(blueprint: Blueprint): ReviewIssue[] {
     const choices = (branch.content.choices ?? []) as Array<{ futureChapterEffects: string[]; opensRoutes: string[]; closesRoutes: string[]; endingIds: string[] }>;
     if (!choices.some((choice) => choice.futureChapterEffects.length || choice.opensRoutes.length || choice.closesRoutes.length || choice.endingIds.length)) add("ERROR", "Branch", `${branch.name} 未描述后续章节、路线或结局影响`, [branch.id]);
   }
-  const paidOff = new Set(blueprint.chapters.flatMap((row) => (row.content.resolvedForeshadowing ?? []) as string[]));
-  for (const chapter of blueprint.chapters) for (const clue of (chapter.content.introducedForeshadowing ?? []) as string[]) if (!paidOff.has(clue)) add("WARNING", "Foreshadowing", `伏笔尚未找到章节回收：${clue}`, [chapter.id], "核对伏笔名称及回收章节，必要时补充回收计划");
+  issues.push(...runNarrativeQualityChecks(blueprint));
   if (!issues.some((issue) => issue.severity === "ERROR")) add("SUGGESTION", "Story", "结构检查通过；请结合 AI 总体检查核对主线冲突、人物 OOC 与揭示依据");
-  return issues;
+  return boundedReviewIssues(issues);
 }
 export function canFinalize(blueprint: Blueprint): boolean {
   return !blueprint.workflowState.activeGeneration && stageIds.every((stage) => blueprint.workflowState.stageConfirmations[stage] && stageComplete(blueprint, stage)) && blueprint.workflowState.review.basedOnContentRevision === blueprint.workflowState.contentRevision && !blueprint.workflowState.review.issues.some((issue) => issue.severity === "ERROR") && !runBlueprintChecks(blueprint).some((issue) => issue.severity === "ERROR");

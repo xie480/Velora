@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { getStoryRequirements } from "../src/shared/workflowQuality.js";
 import { activeApprovedCharacters, allEntities, allowedReferenceEntities, blueprintSchema, canReferenceEntity, emptyContent, entityApprovalErrors, entityFields, migrateBlueprint, previewImport, storyInputSchema, validateBlueprintStructure } from "../src/shared/workflow.js";
 import type { Blueprint, Content, OutlineItem, StageId, WorkflowEntity } from "../src/shared/workflow.js";
 import {
@@ -74,6 +75,41 @@ function completedContent(): Blueprint {
   for (const system of bp.gameSystems) bp = approve(bp, system.id);
   return confirm(approve(bp, "initial-world-state"), "systems");
 }
+
+test("要求落实接入审批和Finalize门禁，旧报告不能绕过补证据后的复审", () => {
+  let bp = completedContent();
+  bp = generated(bp, "blueprint-review", { issues: [] });
+  bp = applyWorkflowCommand(bp, { type: "approveReview" });
+  bp = confirm(bp, "review");
+  assert.equal(canFinalize(bp), true);
+  // Simulate a previously approved imported document without the newly introduced evidence mapping.
+  bp.storyBible.content.requiredContent = ["找回红钥匙"];
+  assert.ok(runBlueprintChecks(bp).some((issue) => issue.severity === "ERROR" && issue.message.includes("找回红钥匙")));
+  assert.equal(canFinalize(bp), false);
+  const requirement = getStoryRequirements(bp)[0];
+  const chapter = bp.chapters[0];
+  const badEvidence = [{ requirementId: requirement.id, requirementText: "被篡改的要求", evidence: "本章安排找回钥匙" }];
+  const invalid = applyWorkflowCommand(bp, { type: "updateEntity", entityId: chapter.id, name: chapter.name, content: { ...chapter.content, requirementEvidence: badEvidence } });
+  assert.throws(() => applyWorkflowCommand(invalid, { type: "approveEntity", entityId: chapter.id }), /变化或不存在/);
+  bp = applyWorkflowCommand(bp, { type: "updateEntity", entityId: chapter.id, name: chapter.name, content: { ...chapter.content, requirementEvidence: [{ ...badEvidence[0], requirementText: requirement.text }] } });
+  assert.equal(bp.workflowState.review.basedOnContentRevision, null);
+  assert.equal(canFinalize(bp), false);
+  for (const row of [...bp.volumes, ...bp.chapters]) if (row.status !== "APPROVED") bp = applyWorkflowCommand(bp, { type: "approveEntity", entityId: row.id });
+  bp = confirm(bp, "chapters");
+  for (const chapter of bp.chapters) {
+    const plan = bp.chapterCharacterPlans.find((row) => row.parentId === chapter.id)!;
+    if (plan.status !== "APPROVED") bp = applyWorkflowCommand(bp, { type: "approveEntity", entityId: plan.id });
+    bp = applyWorkflowCommand(bp, { type: "approveOutline", outlineId: `outline-branches-${chapter.id}` });
+  }
+  bp = confirm(bp, "branches");
+  bp = applyWorkflowCommand(bp, { type: "approveOutline", outlineId: "outline-systems" });
+  for (const row of [...bp.gameSystems, bp.initialWorldState!]) if (row.status !== "APPROVED") bp = applyWorkflowCommand(bp, { type: "approveEntity", entityId: row.id });
+  bp = confirm(bp, "systems");
+  bp = generated(bp, "blueprint-review", { issues: [] });
+  bp = applyWorkflowCommand(bp, { type: "approveReview" });
+  bp = confirm(bp, "review");
+  assert.equal(canFinalize(bp), true);
+});
 
 test("固定结构从用户数量展开，初始化与命令不修改原对象", () => {
   const original = createBlueprint();
