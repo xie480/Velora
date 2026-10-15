@@ -323,6 +323,10 @@
 .workflow-inspector__context { display:flex; flex-direction:column; gap:8px; padding:17px 16px; border-bottom:1px solid var(--border); background:var(--canvas); }
 .workflow-inspector__context>span:first-child { color:var(--text-muted); font-size:11px; }
 .workflow-inspector__context>strong { color:var(--text-primary); font:400 20px/1.5 var(--font-display); overflow-wrap:anywhere; }
+.workflow-inspector__provider { gap:5px; border-bottom:0; background:var(--surface); }
+.workflow-inspector__provider>strong { font-size:14px; font-weight:500; line-height:1.5; }
+.workflow-inspector__provider>small { color:var(--text-muted); font-size:11px; line-height:1.6; }
+.workflow-inspector__provider>code { color:var(--accent); font:12px/1.6 var(--font-mono); overflow-wrap:anywhere; }
 .workflow-inspector .workflow-actions { flex-direction:column; }
 .workflow-inspector .workflow-actions button { width:100%; }
 .workflow-inspector .workflow-field { margin-bottom:18px; }

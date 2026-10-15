@@ -445,7 +445,9 @@ export function ProviderSettings({ active = true }: { active?: boolean }) {
       setModelSearch("");
       setNotice({
         kind: "success",
-        text: `已从${draft.providerType === "chatgpt_plan" ? "ChatGPT 账户" : "中转站 /models"}读取 ${result.models.length} 个模型。`,
+        text: draft.providerType === "chatgpt_plan"
+          ? `已从 ChatGPT 账户读取 ${result.models.length} 个模型；若令牌临近到期，此请求会按需尝试续约。目录读取成功不代表所选模型已完成生成。`
+          : `已从中转站 /models 读取 ${result.models.length} 个模型。目录读取成功不代表所选模型已完成生成。`,
       });
     } catch (error) {
       setNotice({ kind: "error", text: error instanceof Error ? error.message : "读取模型目录失败。" });
@@ -703,7 +705,7 @@ export function ProviderSettings({ active = true }: { active?: boolean }) {
                   </button>
                 )}
               </div>
-              <p className="chatgpt-note"><ShieldCheck size={14} aria-hidden="true" />ChatGPT 计划额度授权与账号登录分开确认，仅由本机进程发起 Responses API 请求。可用性取决于账户资格和是否授予计划额度权限。</p>
+              <p className="chatgpt-note"><ShieldCheck size={14} aria-hidden="true" />ChatGPT 登录与计划额度授权分开确认。访问令牌剩余不足 60 秒时，下一次模型请求或拉取目录会使用本机保存的刷新凭据自动续约；应用空闲时不做后台定时刷新。若续约失败，按页面提示重新登录。Responses API 请求仅由本机进程发起，可用性还取决于账户资格和授权权限。</p>
             </div>
           )}
 
@@ -755,7 +757,7 @@ export function ProviderSettings({ active = true }: { active?: boolean }) {
                 </div>
               ))}
             </div>
-            <p className="model-section__hint"><ArrowDownRight size={13} aria-hidden="true" />中转站从当前端点的 <code>/models</code> 拉取；ChatGPT 登录并获计划权限后读取账户目录。目录可用于选择，也可手动填写模型 ID。</p>
+            <p className="model-section__hint"><ArrowDownRight size={13} aria-hidden="true" />中转站从当前端点的 <code>/models</code> 拉取；ChatGPT 登录并获计划权限后读取账户目录。目录可用于选择，也可手动填写模型 ID。“检查连接”只读取中转站模型目录，不会调用模型生成，不能证明生成接口兼容。</p>
           </div>
 
           <div className="settings-section temperature-section">
