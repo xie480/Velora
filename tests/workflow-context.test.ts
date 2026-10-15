@@ -213,8 +213,13 @@ test("Outline and form context omit runtime metadata while retaining full editab
   const projected = outlineContext(plan);
   assert.equal(projected.items[0].purpose, plan.items[0].purpose);
   assert.doesNotMatch(JSON.stringify(projected), /"source"|"userModified"|"dependencies"|"revision"|"status"/);
-  const form = getFormFillTarget(blueprint, plan.id, ["purpose"]).context;
-  assert.doesNotMatch(JSON.stringify(form), /metadata-dependency-must-not-enter-prompt|"revision"|"status"|"userModified"|"reviewReasons"/);
+  const form = getFormFillTarget(blueprint, plan.id, ["purpose"]).context as { ruleAuthoringContext: { catalogSources: { base: { status: string } } } };
+  // Source approval is an explicit authoring constraint; other runtime status fields stay private.
+  assert.deepEqual(Object.keys(form.ruleAuthoringContext.catalogSources), ["base"]);
+  const { status, ...baseSource } = form.ruleAuthoringContext.catalogSources.base;
+  assert.equal(status, "NOT_CONFIGURED");
+  const withoutSourceStatus = { ...form, ruleAuthoringContext: { ...form.ruleAuthoringContext, catalogSources: { base: baseSource } } };
+  assert.doesNotMatch(JSON.stringify(withoutSourceStatus), /metadata-dependency-must-not-enter-prompt|"revision"|"status"|"userModified"|"reviewReasons"/);
   blueprint.gameSystems.push({ ...blueprint.storyBible, id: "test-system", kind: "gameSystem", content: { ...emptyContent("gameSystem"), configuration: { revision: "authored-rule" } } });
   assert.equal((fullEntityContext(blueprint.gameSystems[0]).content.configuration as { revision: string }).revision, "authored-rule");
 });

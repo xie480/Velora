@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { boundedReviewIssues, branchPlanErrors, getStoryRequirements, runNarrativeQualityChecks } from "./workflowQuality.js";
-import { BRANCH_DETAIL_GUIDANCE, BRANCH_PLANNING_GUIDANCE, DECISIVE_AUTHORING_GUIDANCE, ENDING_DESIGN_GUIDANCE, RULE_AUTHORING_GUIDANCE, endingDesignContext, endingTypesForTarget, hasUncertainAuthoringValue, requiredAuthoringFieldSchema } from "./workflowAuthoringAI.js";
+import { BRANCH_DETAIL_GUIDANCE, BRANCH_PLANNING_GUIDANCE, DECISIVE_AUTHORING_GUIDANCE, ENDING_DESIGN_GUIDANCE, ITEM_AUTHORING_GUIDANCE, RULE_AUTHORING_GUIDANCE, endingDesignContext, endingTypesForTarget, hasUncertainAuthoringValue, requiredAuthoringFieldSchema } from "./workflowAuthoringAI.js";
 import { branchRuleErrors, projectedInitialRuleContent, runRuleChecks } from "./workflowRuleChecks.js";
 import { conditionSchema } from "./workflowRules.js";
 import {
@@ -38,7 +38,7 @@ export function createBlueprint(title = "未命名 Blueprint"): Blueprint {
     metadata: { id: newId("blueprint"), title, createdAt: timestamp, updatedAt: timestamp, parentVersion: null, description: "", userNote: "" },
     storyInput: storyInputSchema.parse({}),
     workflowState: { currentStage: "story", selectedObjectId: "story-input", contentRevision: 0, stageConfirmations: Object.fromEntries(stageIds.map((id) => [id, false])), outlinePlans: [outline("characters"), outline("endings"), outline("systems")], review: { status: "DRAFT", basedOnContentRevision: null, issues: [], reviewedAt: null }, activeGeneration: null },
-    storyBible: entity("storyBible", "story-bible", "Story Bible"), characters: [], relationships: null, endings: [], volumes: [], chapters: [], chapterCharacterPlans: [], criticalBranches: [], gameSystems: [], initialWorldState: null,
+    storyBible: entity("storyBible", "story-bible", "Story Bible"), characters: [], relationships: null, itemCatalog: entity("itemCatalog", "item-catalog", "道具与获取路径"), endings: [], volumes: [], chapters: [], chapterCharacterPlans: [], criticalBranches: [], gameSystems: [], initialWorldState: null,
   });
 }
 export const getAllEntities = allEntities;
@@ -187,6 +187,7 @@ function stageComplete(blueprint: Blueprint, stage: StageId): boolean {
   if (stage === "review") return blueprint.workflowState.review.status === "APPROVED" && blueprint.workflowState.review.basedOnContentRevision === blueprint.workflowState.contentRevision && !blueprint.workflowState.review.issues.some((issue) => issue.severity === "ERROR");
   if (stage === "chapters" && (!blueprint.volumes.length || !blueprint.chapters.length)) return false;
   if (stage === "characters" && !blueprint.relationships) return false;
+  if (stage === "items" && !blueprint.itemCatalog) return false;
   if (stage === "systems" && !blueprint.initialWorldState) return false;
   const requiredItems = blueprint.workflowState.outlinePlans.filter((plan) => plan.stageId === stage).flatMap((plan) => plan.items.filter((item) => item.enabled && item.required).map((item) => ({ item, plan })));
   if (requiredItems.some(({ item, plan }) => !allEntities(blueprint).some((row) => row.id === item.id && row.kind === item.kind && row.parentId === plan.parentId && row.status === "APPROVED"))) return false;
@@ -319,6 +320,7 @@ export function applyWorkflowCommand(input: Blueprint, commandInput: WorkflowCom
     const row = blueprint.initialWorldState;
     if (!row) throw new WorkflowError("请先创建初始世界配置");
     if (blueprint.relationships?.status !== "APPROVED") throw new WorkflowError("请先审批前置规则底座");
+    if (blueprint.itemCatalog?.status !== "APPROVED") throw new WorkflowError("请先审批道具与获取路径");
     Object.assign(row.content, projectedInitialRuleContent(blueprint));
     row.status = "PENDING_REVIEW"; row.userModified = true; row.revision += 1;
     touch(blueprint, "systems");
@@ -448,7 +450,7 @@ function entityResultSchema(kind: EntityKind, blueprint?: Blueprint, targetId?: 
     key, kind === "ending" && key === "endingType" && blueprint && targetId ? z.enum(endingTypesForTarget(blueprint, targetId))
       : kind === "criticalBranch" && key === "triggerMode" ? z.enum(["ALWAYS", "CONDITIONAL"])
       : kind === "criticalBranch" && key === "triggerTiming" ? z.string().trim().min(1).max(30_000)
-      : requiredAuthoringFieldSchema(kind, key, schema),
+      : requiredAuthoringFieldSchema(kind, key, schema, blueprint && targetId ? findEntity(blueprint, targetId)?.content : undefined),
   ]))).strict();
   return z.object({ content: generatedContent, additionSuggestions: z.array(generatedAdditionSchema).max(30).optional() }).strict();
 }
@@ -488,7 +490,7 @@ export function getGenerationTarget(blueprint: Blueprint, targetId: string): { k
   const ownerOutline = outlineForEntity(blueprint, row);
   const evidencePrompt = ["chapter", "criticalBranch"].includes(row.kind) ? "完整 content 必须包含 requirementEvidence（允许空数组）；证据条目只能使用 requirementCatalog 中真实的要求 id、要求原文快照和当前对象具体落实或核对的依据。记录依据不代表语义已经自动验证，不得伪造落实结论。" : "";
   const branchPrompt = row.kind === "criticalBranch" ? BRANCH_DETAIL_GUIDANCE : "";
-  return { kind: "entity", schema: entityResultSchema(row.kind, blueprint, row.id), context: { ...sharedContext, target: fullEntityContext(row), outline: ownerOutline ? outlineContext(ownerOutline, "summary") : undefined, fields: entityFields[row.kind], ...(row.kind === "ending" ? { endingDesign: endingDesignContext(blueprint) } : {}) }, prompt: [DECISIVE_AUTHORING_GUIDANCE, RULE_AUTHORING_GUIDANCE, storyBiblePrompt, row.kind === "ending" ? ENDING_DESIGN_GUIDANCE : "", branchPrompt, `只生成 ${row.name} (${row.kind}) 这一个审批单元。返回包含全部已定义字段的完整 content，不改变名称、ID、父级、类型、清单或审批状态。保持用户不可变事实。卷序号/章序号必须保持。关键分支每个选项包含实际效果；人物属性必须遵循其独立定义。如果确实发现需要新增清单项目，只能在可选 additionSuggestions 提出当前或前置阶段的独立建议，outlineId 必须取上下文中允许的已有清单作用范围，kind 必须匹配，source 必须 AI；关键分支新增建议也须包含完整 branchPlan；不能提出后置阶段项目。不得返回项目 ID、详情或审批状态，不得直接扩张清单；用户先批准建议、再确认清单后才会创建草稿。`, evidencePrompt].filter(Boolean).join(" ") };
+  return { kind: "entity", schema: entityResultSchema(row.kind, blueprint, row.id), context: { ...sharedContext, target: fullEntityContext(row), outline: ownerOutline ? outlineContext(ownerOutline, "summary") : undefined, fields: entityFields[row.kind], ...(row.kind === "ending" ? { endingDesign: endingDesignContext(blueprint) } : {}) }, prompt: [DECISIVE_AUTHORING_GUIDANCE, RULE_AUTHORING_GUIDANCE, row.kind === "itemCatalog" ? ITEM_AUTHORING_GUIDANCE : "", storyBiblePrompt, row.kind === "ending" ? ENDING_DESIGN_GUIDANCE : "", branchPrompt, `只生成 ${row.name} (${row.kind}) 这一个审批单元。返回包含全部已定义字段的完整 content，不改变名称、ID、父级、类型、清单或审批状态。保持用户不可变事实。卷序号/章序号必须保持。关键分支每个选项包含实际效果；人物属性必须遵循其独立定义。如果确实发现需要新增清单项目，只能在可选 additionSuggestions 提出当前或前置阶段的独立建议，outlineId 必须取上下文中允许的已有清单作用范围，kind 必须匹配，source 必须 AI；关键分支新增建议也须包含完整 branchPlan；不能提出后置阶段项目。新增建议不得返回实体项目 ID、详情或审批状态；content 内部道具与路径的稳定 ID 必须按 Schema 返回。不得直接扩张清单；用户先批准建议、再确认清单后才会创建草稿。`, evidencePrompt].filter(Boolean).join(" ") };
 }
 export function completeGeneration(input: Blueprint, targetId: string, result: unknown, token?: string): Blueprint {
   const active = input.workflowState.activeGeneration;

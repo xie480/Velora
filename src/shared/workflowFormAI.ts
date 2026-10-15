@@ -21,7 +21,7 @@ import {
 import type { Blueprint, FieldDefinition, OutlinePlan, StoryInput, WorkflowEntity, WorkflowProviderContext } from "./workflow.js";
 import { fullEntityContext, narrativeAuthoringContext, outlineContext, referenceContext, ruleAuthoringContext, WORKFLOW_CONTEXT_GUIDANCE } from "./workflowContext.js";
 import { branchPlanErrors, getStoryRequirements } from "./workflowQuality.js";
-import { BRANCH_DETAIL_GUIDANCE, BRANCH_PLANNING_GUIDANCE, DECISIVE_AUTHORING_GUIDANCE, ENDING_DESIGN_GUIDANCE, RULE_AUTHORING_GUIDANCE, endingDesignContext, endingTypesForTarget, hasUncertainAuthoringValue, requiredAuthoringFieldSchema } from "./workflowAuthoringAI.js";
+import { BRANCH_DETAIL_GUIDANCE, BRANCH_PLANNING_GUIDANCE, DECISIVE_AUTHORING_GUIDANCE, ENDING_DESIGN_GUIDANCE, ITEM_AUTHORING_GUIDANCE, RULE_AUTHORING_GUIDANCE, endingDesignContext, endingTypesForTarget, hasUncertainAuthoringValue, requiredAuthoringFieldSchema } from "./workflowAuthoringAI.js";
 import { branchRuleErrors, entityRuleErrors } from "./workflowRuleChecks.js";
 import {
   applyWorkflowCommand,
@@ -31,7 +31,7 @@ import {
 
 export const STORY_INPUT_FILL_TARGET = "story-input";
 const fixedStructureFields = new Set(["volumeNumber", "chapterNumber"]);
-const projectedInitialFields = new Set(["characterAttributes", "playerAttributes", "inventory", "flags", "historicalEvents"]);
+const projectedInitialFields = new Set(["characterAttributes", "playerAttributes", "inventory", "itemInventory", "flags", "historicalEvents"]);
 
 export type EmptyFormFillField = { field: string; label: string; itemId?: string };
 
@@ -121,6 +121,17 @@ function needsChoiceRuleRepair(value: unknown, field: FieldDefinition | undefine
   return needsFormFillRepair(inspect, field);
 }
 
+/** Notes may be deliberately empty; unresolved quantities and conditions remain explicit gaps. */
+function needsItemCatalogRepair(value: unknown, field: FieldDefinition | undefined): boolean {
+  if (!Array.isArray(value)) return needsFormFillRepair(value, field);
+  const inspect = value.map((item) => {
+    if (!isRecord(item)) return item;
+    const cleanNotes = (rows: unknown) => Array.isArray(rows) ? rows.map((row) => isRecord(row) ? Object.fromEntries(Object.entries(row).filter(([key]) => key !== "notes")) : row) : rows;
+    return { ...item, characterLinks: cleanNotes(item.characterLinks), acquisitionPaths: cleanNotes(item.acquisitionPaths) };
+  });
+  return needsFormFillRepair(inspect, field);
+}
+
 /** Find blank or omitted values only among fields the user explicitly selected. */
 export function findEmptyFormFillFields(
   blueprint: Blueprint,
@@ -159,6 +170,7 @@ export function findEmptyFormFillFields(
     }
     if (row.kind === "criticalBranch" && field === "triggerRule" && (content.triggerMode ?? row.content.triggerMode) === "ALWAYS" && content[field] === null) return false;
     if (row.kind === "criticalBranch" && field === "choices") return needsChoiceRuleRepair(content[field], definitions.get(field));
+    if (row.kind === "itemCatalog" && field === "items") return needsItemCatalogRepair(content[field], definitions.get(field));
     return needsFormFillRepair(field === "name" ? root.name : content[field], definitions.get(field));
   })
     .map((field) => ({ field, label: definitions.get(field)?.label ?? field }));
@@ -345,7 +357,7 @@ export function getFormFillTarget(
   const shape: Record<string, z.ZodType> = {};
   if (selected.includes("name")) shape.name = z.string().trim().min(1).max(300);
   if (contentFields.length) shape.content = z.object(Object.fromEntries(contentFields.map((field) => [field,
-    row.kind === "ending" && field === "endingType" ? z.enum(endingTypesForTarget(blueprint, row.id)) : requiredAuthoringFieldSchema(row.kind, field, contentSchemas[row.kind].shape[field]),
+    row.kind === "ending" && field === "endingType" ? z.enum(endingTypesForTarget(blueprint, row.id)) : requiredAuthoringFieldSchema(row.kind, field, contentSchemas[row.kind].shape[field], row.content),
   ]))).strict();
   const schema = z.object(shape).strict();
   const target = fullEntityContext(row);
@@ -367,7 +379,7 @@ export function getFormFillTarget(
   return {
     schema,
     context,
-    prompt: `${DECISIVE_AUTHORING_GUIDANCE} ${row.kind === "storyBible" ? "" : RULE_AUTHORING_GUIDANCE} ${row.kind === "ending" ? ENDING_DESIGN_GUIDANCE : ""} ${row.kind === "criticalBranch" ? BRANCH_DETAIL_GUIDANCE : ""} 只辅助填写 ${row.name} (${row.kind}) 的选中字段。name 只有选中时才返回；其余字段放在 content 的局部 patch。所有选中字段必须返回，禁止返回未选字段、ID、状态、类型、父级、固定卷章序号或新增建议。保留既有事实，只使用上下文中允许的实体 ID，禁止后续阶段倒写前置设定。不要自动审批。`,
+    prompt: `${DECISIVE_AUTHORING_GUIDANCE} ${row.kind === "storyBible" ? "" : RULE_AUTHORING_GUIDANCE} ${row.kind === "ending" ? ENDING_DESIGN_GUIDANCE : ""} ${row.kind === "criticalBranch" ? BRANCH_DETAIL_GUIDANCE : ""} ${row.kind === "itemCatalog" ? ITEM_AUTHORING_GUIDANCE : ""} 只辅助填写 ${row.name} (${row.kind}) 的选中字段。name 只有选中时才返回；其余字段放在 content 的局部 patch。所有选中字段必须返回，禁止返回未选字段、实体顶层 ID、状态、类型、父级、固定卷章序号或新增建议；道具与获取路径字段内部必须按 Schema 返回稳定 ID。保留既有事实，只使用上下文中允许的实体 ID，禁止后续阶段倒写前置设定。不要自动审批。`,
   };
 }
 
@@ -395,6 +407,7 @@ function assertValidRulePatch(blueprint: Blueprint, row: WorkflowEntity, patch: 
   const check = (kind: WorkflowEntity["kind"], selected: Record<string, unknown>) => entityRuleErrors(blueprint, { ...row, kind, content: selected as WorkflowEntity["content"] });
   const errors: string[] = [];
   if (Object.hasOwn(patch, "ruleCatalog")) errors.push(...check("relationships", { ruleCatalog: content.ruleCatalog }));
+  if (row.kind === "itemCatalog" && Object.hasOwn(patch, "items")) errors.push(...check("itemCatalog", content));
   if (Object.hasOwn(patch, "eligibilityRule")) errors.push(...check("ending", { eligibilityRule: content.eligibilityRule }));
   if (Object.hasOwn(patch, "stateEffects")) errors.push(...check("chapter", { stateEffects: content.stateEffects }));
   if (Object.hasOwn(patch, "triggerRule")) errors.push(...check("criticalBranch", { triggerMode: content.triggerMode, triggerRule: content.triggerRule, choices: [] }));

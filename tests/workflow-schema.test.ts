@@ -47,7 +47,7 @@ test("Blueprint Schema Version、实体类型、ID 唯一性、悬空引用在�
   assert.equal(previewImport("blueprint", cycle).valid, false);
 });
 
-test("人物候选作为独立创作意图保存，并将旧 Blueprint v3 迁移到 v5", () => {
+test("人物候选作为独立创作意图保存，并将旧 Blueprint v3 迁移到 v6", () => {
   const input = storyInputSchema.parse({ candidateCharacters: ["Bob：掌握旧案线索"] });
   assert.deepEqual(storyInputToBibleIntent(input).sourceCharacterCandidates, ["Bob：掌握旧案线索"]);
 
@@ -57,7 +57,7 @@ test("人物候选作为独立创作意图保存，并将旧 Blueprint v3 迁移
   Reflect.deleteProperty(legacy.storyInput, "candidateCharacters");
   Reflect.deleteProperty(legacy.storyBible.content, "sourceCharacterCandidates");
   const migrated = migrateBlueprint(legacy) as Blueprint;
-  assert.equal(migrated.schemaVersion, 5);
+  assert.equal(migrated.schemaVersion, 6);
   assert.deepEqual(migrated.storyInput.candidateCharacters, []);
   assert.deepEqual(migrated.storyBible.content.sourceCharacterCandidates, []);
   assert.equal(previewImport("blueprint", migrated).valid, true);

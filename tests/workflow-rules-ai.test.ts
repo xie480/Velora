@@ -25,9 +25,11 @@ function fixture() {
   blueprint.relationships = entity("relationships", "relationships");
   blueprint.relationships.content.ruleCatalog = {
     playerAttributes: [], relationshipMetrics: [],
-    items: Array.from({ length: 7 }, (_, index) => ({ id: `key_${index}`, name: `钥匙 ${index}`, description: "开门凭证", unique: true, consumable: false, stackable: false, initialOwners: [] })),
+
     flags: [{ key: "door_open", label: "门已开启", type: "boolean", initial: false }], events: [{ id: "read_register", name: "读过登记", initial: false }],
   };
+  blueprint.itemCatalog = entity("itemCatalog", "item-catalog");
+  blueprint.itemCatalog.content = { summary: "七把不同钥匙", items: Array.from({ length: 7 }, (_, index) => ({ id: `key_${index}`, name: `钥匙 ${index}`, description: "开门凭证", purpose: "开启各自档案柜", keyItem: false, worldQuantity: 1, unique: true, consumable: false, stackable: false, initialOwners: [], initialLocations: [], characterLinks: [], acquisitionPaths: [] })) };
   const ending = entity("ending", "ending-home");
   ending.status = "PENDING_REVIEW";
   blueprint.endings = [ending];
@@ -38,7 +40,7 @@ function fixture() {
 test("AI rule context retains the complete approved rule catalog and exact character attribute definitions", () => {
   const { blueprint, ending } = fixture();
   const context = ruleAuthoringContext(blueprint, ending)!;
-  assert.deepEqual(context.ruleCatalog, blueprint.relationships!.content.ruleCatalog);
+  assert.deepEqual(context.ruleCatalog, { ...(blueprint.relationships!.content.ruleCatalog as object), items: blueprint.itemCatalog!.content.items });
   assert.deepEqual(context.characters.map((row) => row.id), ["lin"]);
   assert.deepEqual(context.characters[0].dynamicAttributes, blueprint.characters[0].content.dynamicAttributes);
   assert.equal(ruleAuthoringContext(blueprint, blueprint.storyBible), undefined);
@@ -135,7 +137,7 @@ test("initial rule projections cannot be selected for AI field filling", () => {
   const row = entity("initialWorldState", "initial-world-state");
   blueprint.initialWorldState = row;
   const fields = getFormFillFields(blueprint, row.id).map((field) => field.key);
-  for (const key of ["characterAttributes", "playerAttributes", "inventory", "flags", "historicalEvents"]) {
+  for (const key of ["characterAttributes", "playerAttributes", "inventory", "itemInventory", "flags", "historicalEvents"]) {
     assert.equal(fields.includes(key), false, key);
     assert.throws(() => getFormFillTarget(blueprint, row.id, [key]), /字段|结构/);
   }

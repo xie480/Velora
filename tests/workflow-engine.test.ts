@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { branchPlanErrors, getStoryRequirements } from "../src/shared/workflowQuality.js";
-import { activeApprovedCharacters, allEntities, allowedReferenceEntities, blueprintSchema, canReferenceEntity, emptyContent, entityApprovalErrors, entityFields, migrateBlueprint, previewImport, storyInputSchema, validateBlueprintStructure } from "../src/shared/workflow.js";
+import { BLUEPRINT_SCHEMA_VERSION, activeApprovedCharacters, allEntities, allowedReferenceEntities, blueprintSchema, canReferenceEntity, emptyContent, entityApprovalErrors, entityFields, migrateBlueprint, previewImport, storyInputSchema, validateBlueprintStructure } from "../src/shared/workflow.js";
 import type { Blueprint, Content, OutlineItem, StageId, WorkflowEntity } from "../src/shared/workflow.js";
 import {
   applyWorkflowCommand, assertCanGenerate, beginGeneration, canFinalize, completeGeneration,
@@ -57,7 +57,8 @@ function completedCharacters(counts = [2]): Blueprint {
   let bp = confirm(approve(base(counts), "story-bible"), "story");
   bp = approvePlan(bp, "outline-characters", planResult("character", ["Alice", "Bob"]));
   for (const character of bp.characters) bp = approve(bp, character.id);
-  return confirm(approve(bp, "relationships"), "characters");
+  bp = confirm(approve(bp, "relationships"), "characters");
+  return confirm(approve(bp, "item-catalog"), "items");
 }
 function completedChapters(): Blueprint {
   let bp = completedCharacters();
@@ -159,7 +160,7 @@ test("未配置卷章时仍可规划人物，用户预设人物必须保留 USER
   assert.equal(bp.characters.length, 0);
 });
 
-test("卷全部审批后才逐章生成，第五阶段必须按本章人物和分支清单顺序", () => {
+test("卷全部审批后才逐章生成，第六阶段必须按本章人物和分支清单顺序", () => {
   let bp = completedCharacters([1, 1]);
   bp = approvePlan(bp, "outline-endings", planResult("ending")); bp = approve(bp, bp.endings[0].id); bp = confirm(bp, "endings");
   assert.equal(bp.workflowState.currentStage, "chapters");
@@ -465,6 +466,7 @@ test("未采用的可选人物草稿不阻塞初始世界及 Finalize，禁用�
   bp = approve(bp, bp.characters[0].id);
   const optionalId = bp.characters[1].id;
   bp = confirm(approve(bp, "relationships"), "characters");
+  bp = confirm(approve(bp, "item-catalog"), "items");
   assert.equal(bp.characters[1].status, "DRAFT");
   bp = approvePlan(bp, "outline-endings", planResult("ending")); bp = approve(bp, bp.endings[0].id); bp = confirm(bp, "endings");
   bp = approve(bp, bp.volumes[0].id); bp = approve(bp, bp.chapters[0].id); bp = confirm(bp, "chapters");
@@ -534,7 +536,7 @@ test("Schema v1 迁移保留旧出场意向与正文，修正关联方向并使�
   const originalBytes = JSON.stringify(legacy);
   const migrated = migrateBlueprint(legacy) as Blueprint;
   assert.equal(JSON.stringify(legacy), originalBytes);
-  assert.equal(migrated.schemaVersion, 5);
+  assert.equal(migrated.schemaVersion, BLUEPRINT_SCHEMA_VERSION);
   const nextOutline = migrated.workflowState.outlinePlans.find((plan) => plan.stageId === "characters")!;
   assert.equal(Object.hasOwn(nextOutline.items[0], "volumeNumbers"), false);
   assert.ok(nextOutline.items[0].purpose.includes("旧版出场意向"));

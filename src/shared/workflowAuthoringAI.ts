@@ -1,7 +1,7 @@
 /** Authoring decisions are concrete proposals; absence retains each field's actual JSON type. */
 import { z } from "zod";
-import type { Blueprint, EntityKind } from "./workflow.js";
-import { conditionSchema, effectsSchema } from "./workflowRules.js";
+import type { Blueprint, Content, EntityKind } from "./workflow.js";
+import { conditionSchema, effectSchema } from "./workflowRules.js";
 
 const endingTypes = ["NORMAL", "HAPPY", "BAD", "FAKE", "TRUE", "SECRET", "SPECIAL"] as const;
 
@@ -9,16 +9,48 @@ export const BRANCH_DETAIL_GUIDANCE = "关键分支详情的 branchPlan 仅来�
 
 export const BRANCH_PLANNING_GUIDANCE = "关键分支规划必须在清单阶段返回 branchPlan，不能把分支选项和出现规则只写进 name 或 purpose。triggerTiming 写明本章的具体事件节点及先后时机；triggerMode=ALWAYS 表示进行到该节点必定出现，triggerRule 必须显式返回 {kind:'always'} 或 null；triggerMode=CONDITIONAL 表示由结构化 triggerRule 判断出现条件，并用 triggerConditions 保留可阅读的条件说明，不能省略 triggerRule 或用‘无’及占位回避。组合门槛用 all/any/not；仅叙事条件用 narrative。ALWAYS 不附加生效条件，保留的条件文本不生效。options 至少两个，每项给出稳定且互不重复的 id（仅字母、数字、下划线或短横线）、具体可选行动 label 与行动或直接分歧结果 description，名称不能重复，也不能只概括‘存在两条路线’。分支出现条件与选项可见、可选条件是不同规则；选项规则与状态效果在详情中另写。这里完成可审核的选择结构和触发规则；效果数值、关系变化、后续路线与伏笔仍在详情中展开。生成或修改详情必须原样沿用已确认清单 branchPlan 的触发方式、时机、triggerRule、条件、选项 id 和 label；不能静默增删、换名或改变出现规则。";
 
-export const RULE_AUTHORING_GUIDANCE = "规则定义在人物与规则底座阶段前置：人物 dynamicAttributes 定义人物属性；ruleCatalog 统一定义玩家属性、关系数值、关键道具、Flag、关键事件及初值。目录可以按故事需要保持空数组，不为凑字段虚构道具或属性。当前目标不是规则底座时，只能引用 ruleAuthoringContext 中已审批且启用的定义与人物真实 ID；不得凭空新增属性 key、关系 key、道具 itemId、Flag key 或事件 eventId，也不得用未审批草稿作为生效规则。底座缺少必要定义时，应明确说明需先补充底座，不能伪造规则或把缺口改成 always；校验失败保留原有草稿。eligibilityRule、triggerRule、visibilityRule、unlockRule 分别表达结局资格、分支出现、选项可见和选项可选；阈值、持有数量、Flag 和事件须结构化，组合用 all/any/not，纯叙事判断显式使用 narrative 并保留 text，结局真正无门槛明确使用 {kind:'always'}。hidden=true 时 visibilityRule 才启用且必填，hidden=false 时选项直接可见，visibilityRule 旧值保留但不生效，允许为 null 或保留“待定”等未完成草稿，不能为通用完整性要求自动补写、清空或改写。unlockRule 始终生效，无门槛时明确 always，不能为 null。ALWAYS 分支允许 triggerRule=null。所有规则 key 都必须显式返回，不能省略后依赖默认值覆盖已有规则。结局资格、条件分支和实际选项门槛的 null 表示尚未映射，禁止将未完成值默认为 always。章节和选项的确定状态变化写入 stateEffects，使用 attributeDelta、relationshipDelta、grantItem、consumeItem、transferItem、setFlag、recordEvent，并继续保留原文说明；道具来源、消耗和转交必须明确。结局填写 resolutionPoint 结算时机和 priority 优先级，避免同时满足时含糊处理。初始世界 characterAttributes、playerAttributes、inventory、flags、historicalEvents 由已审批规则底座和人物初值投影，禁止独立生成不同值；这些字段不由 AI 局部填充。当前工作只做静态规划和检查，不执行 Runtime，也不能把 narrative 或路径近似检查写成已经通过的确定事实。";
+export const RULE_AUTHORING_GUIDANCE = "人物与规则底座阶段先定义人物 dynamicAttributes、玩家属性、关系数值、Flag、关键事件及初值；独立的道具与获取路径阶段由 itemCatalog.content.items 统一定义全部道具，人物、结局与分支共用这一唯一目录。ruleCatalog 不定义道具，空目录合法，不为凑字段虚构道具或属性。人物和规则底座创作不得读取或引用后置道具内容；道具创作只能使用已审批底座、人物和 Story Bible 的地点，并可引用当前同批目录内的稳定道具 ID。其他目标只能引用 ruleAuthoringContext 中已审批且启用的定义、获取路径和人物真实 ID；不得凭空新增属性 key、关系 key、道具 itemId、acquisitionPathId、Flag key、事件 eventId 或地点，也不得用未审批草稿作为生效规则。底座或道具目录缺少必要定义时，应明确说明需先补充对应前置阶段，不能伪造规则或把缺口改成 always；校验失败保留原有草稿。eligibilityRule、triggerRule、visibilityRule、unlockRule 分别表达结局资格、分支出现、选项可见和选项可选；阈值、持有数量、Flag 和事件须结构化，组合用 all/any/not，纯叙事判断显式使用 narrative 并保留 text，真正无门槛明确使用 {kind:'always'}。hidden=true 时 visibilityRule 才启用且必填，hidden=false 时选项直接可见，visibilityRule 旧值保留但不生效，允许为 null 或保留“待定”等未完成草稿，不能为通用完整性要求自动补写、清空或改写。unlockRule 始终生效，无门槛时明确 always，不能为 null。ALWAYS 分支允许 triggerRule=null。所有规则 key 都必须显式返回，不能省略后依赖默认值覆盖已有规则。结局资格、条件分支、实际选项门槛和道具获取条件的 null 表示尚未映射，禁止将未完成值默认为 always。章节和选项的确定状态变化写入 stateEffects，使用 attributeDelta、relationshipDelta、grantItem、consumeItem、transferItem、setFlag、recordEvent，并继续保留原文说明；grantItem、transferItem 必须明确返回 acquisitionPathId 并与已审批路径的道具、来源、数量、接收人一致；consumeItem 可以记录路径成本，转交不增加总量，消耗减少持有量。获取路径的剧情落实由章节或选项的状态效果反向关联，不向前置道具档案写入未来章节或选项 ID。结局填写 resolutionPoint 结算时机和 priority 优先级，避免同时满足时含糊处理。初始世界 characterAttributes、playerAttributes、inventory、itemInventory、flags、historicalEvents 由已审批底座、道具目录和人物初值投影，禁止独立生成不同值；这些字段不由 AI 局部填充。当前工作只做静态规划和检查，不执行 Runtime，也不能把 narrative 或路径登记写成已经通过全局可达性的确定事实。";
+
+export const ITEM_AUTHORING_GUIDANCE = "道具与获取路径是独立审批单元，content 包含 summary 和 items，唯一来源为 itemCatalog。每件道具完整返回稳定 id、name、description、purpose、keyItem、worldQuantity、unique、stackable、consumable、initialOwners、initialLocations、characterLinks、acquisitionPaths。worldQuantity=null 表示总量尚未配置，不能自动当作无限；开局持有人与地点分配不得超过世界总量，人物关联的创造者、委托人等角色不代表开局持有。每条获取路径返回稳定 id、name、kind、source、recipientId、quantity、condition、once、missable、eventIds、notes，支持多条替代路径；source 使用已有世界、人物、地点或制作来源，人物和地点必须取前置已确认内容。condition 复用 all/any/not 和已有结构化规则；纯叙事使用 narrative，确实无门槛显式 always，未填写保留 null 并等待作者补全，不能推断成无条件可得。可以在同一批新道具的获取条件中引用该批稳定道具 ID，不能虚构人物、属性、关系、Flag、事件或地点。创建新道具或路径时可提出新稳定 ID；修订时保留已有道具 ID 及其获取路径 ID，不能通过替换 ID 绕过已有引用。已有 null 和空配置须按实际类型保留，不能用字段默认值静默覆盖；明确修改配置时才给出具体新值。道具阶段尚无未来卷章和分支 ID，不生成 chapterIds 或 choiceIds；后续状态效果通过 acquisitionPathId 落实路径，道具页只读反查。关键道具应说明至少一条获取路径，路径登记只支持静态一致性检查，不证明路径实际可达。";
+
+/** Defaults accepted for retained legacy drafts must not hide missing path references in AI output. */
+function requiredEffectsSchema(): z.ZodType {
+  const options = effectSchema.options.flatMap((option): z.ZodType[] => {
+    const kind = option.shape.kind;
+    const kinds: readonly unknown[] = kind instanceof z.ZodEnum ? kind.options : kind instanceof z.ZodLiteral ? [kind.value] : [];
+    if (!kinds.some((value) => value === "grantItem" || value === "transferItem")) return [option];
+    const requiredPath = option.extend({ acquisitionPathId: z.string().min(1).max(100).regex(/^[a-zA-Z0-9_-]+$/) });
+    return kinds.includes("consumeItem") ? [requiredPath.extend({ kind: z.literal("grantItem") }), option.extend({ kind: z.literal("consumeItem") })] : [requiredPath];
+  });
+  return z.array(z.union(options as [z.ZodType, z.ZodType, ...z.ZodType[]])).max(200);
+}
+
+function itemIdentityErrors(existing: unknown, incoming: unknown): string[] {
+  if (!Array.isArray(existing) || !Array.isArray(incoming)) return [];
+  const errors: string[] = [];
+  for (const previous of existing as Array<Record<string, unknown>>) {
+    const next = (incoming as Array<Record<string, unknown>>).find((item) => item.id === previous.id);
+    if (!next) { errors.push(`修订不得删除或替换已有道具 ID：${String(previous.id)}`); continue; }
+    if (!Array.isArray(previous.acquisitionPaths) || !Array.isArray(next.acquisitionPaths)) continue;
+    for (const path of previous.acquisitionPaths as Array<Record<string, unknown>>) {
+      if (!(next.acquisitionPaths as Array<Record<string, unknown>>).some((candidate) => candidate.id === path.id)) errors.push(`修订不得删除或替换已有获取路径 ID：${String(path.id)}`);
+    }
+  }
+  return errors;
+}
 
 /** AI replacements must explicitly return rule keys; ordinary drafts keep nullable/default schemas. */
-export function requiredAuthoringFieldSchema(kind: EntityKind, key: string, schema: z.ZodType): z.ZodType {
+export function requiredAuthoringFieldSchema(kind: EntityKind, key: string, schema: z.ZodType, existingContent?: Content): z.ZodType {
   const required = schema instanceof z.ZodDefault ? schema.unwrap() as z.ZodType : schema;
   if (kind === "ending" && key === "eligibilityRule") return conditionSchema;
   if (kind === "criticalBranch" && key === "triggerRule") return conditionSchema.nullable();
   if (kind === "criticalBranch" && key === "choices" && required instanceof z.ZodArray && required.element instanceof z.ZodObject) {
-    return z.array(required.element.extend({ visibilityRule: conditionSchema.nullable(), unlockRule: conditionSchema, stateEffects: effectsSchema })).max(100);
+    return z.array(required.element.extend({ visibilityRule: conditionSchema.nullable(), unlockRule: conditionSchema, stateEffects: requiredEffectsSchema() })).max(100);
   }
+  if (key === "stateEffects") return requiredEffectsSchema();
+  if (kind === "itemCatalog" && key === "items") return required.superRefine((incoming, context) => {
+    for (const message of itemIdentityErrors(existingContent?.items, incoming)) context.addIssue({ code: "custom", message });
+  });
   return required;
 }
 

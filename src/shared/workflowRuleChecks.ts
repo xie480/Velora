@@ -1,6 +1,7 @@
 import type { Blueprint, BranchPlan, ReviewIssue, WorkflowEntity } from "./workflow.js";
 import { buildInitialRuleState, conditionSchema, effectsSchema, getRuleCatalog, validateCondition, validateEffects, validateRuleCatalog } from "./workflowRules.js";
 import type { RuleCondition, RuleEffect } from "./workflowRules.js";
+import { itemCatalogContentSchema, itemPathBindings, validateItemCatalog } from "./workflowItems.js";
 
 function characters(blueprint: Blueprint): WorkflowEntity[] {
   const plans = blueprint.workflowState.outlinePlans.filter((plan) => plan.stageId === "characters");
@@ -13,17 +14,35 @@ function needsCatalog(condition: RuleCondition): boolean {
   if (condition.kind === "not") return needsCatalog(condition.condition);
   return true;
 }
+function itemConditions(condition: RuleCondition): Array<Extract<RuleCondition, { kind: "item" }>> {
+  if (condition.kind === "all" || condition.kind === "any") return condition.conditions.flatMap(itemConditions);
+  if (condition.kind === "not") return itemConditions(condition.condition);
+  return condition.kind === "item" ? [condition] : [];
+}
+function locationErrors(blueprint: Blueprint, ownerIds: string[]): string[] {
+  const locations = blueprint.storyBible.status === "APPROVED" ? blueprint.storyBible.content.locations as string[] ?? [] : [];
+  return [...new Set(ownerIds.filter((owner) => owner.startsWith("location:") && !locations.includes(owner.slice(9))))].map((owner) => `引用未定义或未审批地点 ${owner.slice(9)}`);
+}
 function conditionErrors(blueprint: Blueprint, value: unknown, label: string, required = false): string[] {
   if (value === null || value === undefined) return required ? [`${label}尚未映射到结构化规则；请选择明确条件、无额外门槛或叙事审核`] : [];
   const parsed = conditionSchema.safeParse(value);
   if (!parsed.success) return [`${label}格式无效：${parsed.error.issues.map((issue) => issue.message).join("；")}`];
   const errors = validateCondition(parsed.data, getRuleCatalog(blueprint), characters(blueprint));
   if (needsCatalog(parsed.data) && blueprint.relationships?.status !== "APPROVED") errors.push("请先审批人物关系与规则底座，再使用结构化状态条件");
+  const items = itemConditions(parsed.data);
+  if (items.length && blueprint.itemCatalog?.status !== "APPROVED") errors.push("请先审批道具与获取路径，再使用道具条件");
+  errors.push(...locationErrors(blueprint, items.map((item) => item.ownerId)));
   return errors.map((error) => `${label}：${error}`);
 }
 function effectsErrors(blueprint: Blueprint, value: unknown, label: string): string[] {
   const errors = validateEffects(value ?? [], getRuleCatalog(blueprint), characters(blueprint));
   if (Array.isArray(value) && value.length && blueprint.relationships?.status !== "APPROVED") errors.push("请先审批人物关系与规则底座，再使用状态效果");
+  const parsed = effectsSchema.safeParse(value ?? []);
+  if (parsed.success) {
+    const items = parsed.data.filter((effect) => effect.kind === "grantItem" || effect.kind === "transferItem" || effect.kind === "consumeItem");
+    if (items.length && blueprint.itemCatalog?.status !== "APPROVED") errors.push("请先审批道具与获取路径，再使用道具效果");
+    errors.push(...locationErrors(blueprint, parsed.data.flatMap((effect) => effect.kind === "transferItem" ? [effect.fromId, effect.toId] : effect.kind === "grantItem" || effect.kind === "consumeItem" ? [effect.ownerId] : [])));
+  }
   return errors.map((error) => `${label}：${error}`);
 }
 export function branchRuleErrors(blueprint: Blueprint, plan?: BranchPlan): string[] {
@@ -39,6 +58,7 @@ export function projectedInitialRuleContent(blueprint: Blueprint): Pick<Workflow
     characterAttributes: Object.fromEntries(Object.entries(state.attributes).filter(([id]) => id !== "player")),
     playerAttributes: state.attributes.player ?? {},
     inventory: catalog.items.filter((item) => (state.inventory.player?.[item.id] ?? 0) > 0).map((item) => item.id),
+    itemInventory: state.inventory,
     flags: state.flags,
     historicalEvents: catalog.events.filter((event) => state.events[event.id]).map((event) => event.id),
   };
@@ -50,7 +70,12 @@ function normalized(value: unknown): string {
 }
 export function entityRuleErrors(blueprint: Blueprint, entity: WorkflowEntity): string[] {
   const errors: string[] = [];
-  if (entity.kind === "relationships") errors.push(...validateRuleCatalog(entity.content.ruleCatalog ?? getRuleCatalog(blueprint), characters(blueprint)));
+  if (entity.kind === "relationships") errors.push(...validateRuleCatalog({ ...(entity.content.ruleCatalog as object ?? {}), items: [] }, characters(blueprint)));
+  if (entity.kind === "itemCatalog") {
+    errors.push(...validateItemCatalog({ ...blueprint, itemCatalog: entity }));
+    const parsed = itemCatalogContentSchema.safeParse(entity.content);
+    if (parsed.success && blueprint.relationships?.status !== "APPROVED" && parsed.data.items.some((item) => item.acquisitionPaths.some((path) => path.eventIds.length || path.condition && needsCatalog(path.condition)))) errors.push("获取路径引用结构化规则或事件前，必须先审批人物关系与规则底座");
+  }
   if (entity.kind === "ending") errors.push(...conditionErrors(blueprint, entity.content.eligibilityRule, "结局资格条件", true));
   if (entity.kind === "chapter") errors.push(...effectsErrors(blueprint, entity.content.stateEffects, "章节状态效果"));
   if (entity.kind === "criticalBranch") {
@@ -82,6 +107,10 @@ function narrativeLeaves(condition: RuleCondition): Array<Extract<RuleCondition,
   return condition.kind === "narrative" ? [condition] : [];
 }
 function ruleEntries(entity: WorkflowEntity): Array<{ condition: unknown; label: string }> {
+  if (entity.kind === "itemCatalog") {
+    const parsed = itemCatalogContentSchema.safeParse(entity.content);
+    return parsed.success ? parsed.data.items.flatMap((item) => item.acquisitionPaths.map((path) => ({ condition: path.condition, label: `${item.name} / ${path.name}获取` }))) : [];
+  }
   if (entity.kind === "ending") return [{ condition: entity.content.eligibilityRule, label: "结局资格" }];
   if (entity.kind !== "criticalBranch") return [];
   return [
@@ -101,7 +130,7 @@ function active(blueprint: Blueprint, entity: WorkflowEntity): boolean {
 export function runRuleChecks(blueprint: Blueprint): ReviewIssue[] {
   const issues: ReviewIssue[] = [];
   const add = (severity: ReviewIssue["severity"], category: ReviewIssue["category"], message: string, entityIds: string[], suggestion: string) => issues.push({ id: `rule-${issues.length + 1}`, severity, category, message, entityIds, suggestion });
-  const rows = [blueprint.relationships, ...blueprint.endings, ...blueprint.chapters, ...blueprint.criticalBranches, blueprint.initialWorldState].filter((row): row is WorkflowEntity => Boolean(row)).filter((row) => active(blueprint, row));
+  const rows = [blueprint.relationships, blueprint.itemCatalog, ...blueprint.endings, ...blueprint.chapters, ...blueprint.criticalBranches, blueprint.initialWorldState].filter((row): row is WorkflowEntity => Boolean(row)).filter((row) => active(blueprint, row));
   const catalog = getRuleCatalog(blueprint);
   const declaredEffects: RuleEffect[] = [];
   for (const row of rows) {
@@ -117,11 +146,14 @@ export function runRuleChecks(blueprint: Blueprint): ReviewIssue[] {
       const parsed = conditionSchema.safeParse(entry.condition); if (!parsed.success) continue;
       for (const leaf of narrativeLeaves(parsed.data)) add("WARNING", row.kind === "ending" ? "Ending" : "Branch", `${row.name} / ${entry.label}含叙事审核条件，代码结果为未知：${leaf.text}`, [row.id], "由作者和 AI 核对；如需确定性门槛，明确映射为事件或 Flag。");
       for (const leaf of leaves(parsed.data)) {
-        if (leaf.kind === "item" && ((leaf.op === "gte" || leaf.op === "eq") && leaf.value > 0 || leaf.op === "gt" || leaf.op === "neq" && leaf.value === 0) && !catalog.items.some((item) => item.id === leaf.itemId && item.initialOwners.length) && !declaredEffects.some((effect) => effect.kind === "grantItem" && effect.itemId === leaf.itemId)) add("WARNING", "Branch", `${row.name}使用道具 ${leaf.itemId}，尚未声明初始持有或获得效果`, [row.id], "在前置目录或章节 / 选项效果中补充来源；当前信息不足以证明路线可达。");
+        if (leaf.kind === "item" && ((leaf.op === "gte" || leaf.op === "eq") && leaf.value > 0 || leaf.op === "gt" || leaf.op === "neq" && leaf.value === 0) && !catalog.items.some((item) => item.id === leaf.itemId && (item.initialOwners.length || item.initialLocations?.length)) && !declaredEffects.some((effect) => (effect.kind === "grantItem" || effect.kind === "transferItem") && effect.itemId === leaf.itemId)) add("WARNING", "Branch", `${row.name}使用道具 ${leaf.itemId}，尚未声明初始持有或获得效果`, [row.id], "在前置目录或章节 / 选项效果中补充来源；当前信息不足以证明路线可达。");
         if (leaf.kind === "event" && leaf.occurred && !catalog.events.some((event) => event.id === leaf.eventId && event.initial) && !declaredEffects.some((effect) => effect.kind === "recordEvent" && effect.eventId === leaf.eventId)) add("WARNING", "Branch", `${row.name}需要事件 ${leaf.eventId}，尚未声明发生来源`, [row.id], "在章节 / 选项效果中记录事件；仅写剧情说明不构成结构化路径证据。");
         if (leaf.kind === "flag" && !catalog.flags.some((flag) => flag.key === leaf.key && (leaf.op === "eq" ? flag.initial === leaf.value : flag.initial !== leaf.value)) && !declaredEffects.some((effect) => effect.kind === "setFlag" && effect.key === leaf.key)) add("WARNING", "Branch", `${row.name}依赖 Flag ${leaf.key}，尚未声明其变化来源`, [row.id], "核对初值，并在章节或选项中声明设置效果。");
       }
     }
+  }
+  for (const item of catalog.items) for (const path of item.acquisitionPaths ?? []) {
+    if (path.kind !== "initial" && !itemPathBindings(blueprint, item.id, path.id).length) add("WARNING", "Branch", `道具 ${item.name} / 获取路径 ${path.name}尚未关联章节或分支选项的获得效果`, blueprint.itemCatalog ? [blueprint.itemCatalog.id] : [], "在对应剧情的获得或转交效果中引用此路径；声明路径不能证明其可达。");
   }
   const endings = blueprint.endings.filter((row) => active(blueprint, row));
   for (let i = 0; i < endings.length; i++) for (const other of endings.slice(i + 1)) {

@@ -42,7 +42,7 @@ test("derived dependency limits cover every schema entity while authored referen
   blueprint.relationships = draft("relationships", "relationships");
   blueprint.initialWorldState = draft("initialWorldState", "initial-world-state");
   const entityIds = allEntities(blueprint).map((row) => row.id);
-  assert.equal(entityIds.length, 6333);
+  assert.equal(entityIds.length, 6334);
   const plan = blueprint.workflowState.outlinePlans[0];
   plan.dependencies = entityIds;
   blueprint.initialWorldState.dependencies = entityIds.filter((id) => id !== blueprint.initialWorldState!.id);
@@ -62,7 +62,7 @@ test("500 chapters persist through the Workflow API, SQLite, snapshots and expor
   let state = await configured.json() as WorkflowResponse;
   assert.equal(state.blueprint.chapters.length, 500);
   const dependencies = state.blueprint.workflowState.outlinePlans.find((plan) => plan.stageId === "systems")!.dependencies;
-  assert.equal(dependencies.length, 1006);
+  assert.equal(dependencies.length, 1007);
   const stored = runtime.sqlite.prepare("SELECT blueprint_json AS json FROM workflow_working WHERE id = ?").get("working") as { json: string };
   assert.ok(Buffer.byteLength(stored.json, "utf8") < MAX_IMPORT_BYTES);
   const portable = JSON.parse(stored.json) as Blueprint;

@@ -432,8 +432,8 @@ export function getRuleCatalog(blueprint: Pick<Blueprint, "relationships"> & { i
   const parsed = ruleCatalogSchema.safeParse({ ...(base && typeof base === "object" ? base : emptyRuleCatalog()), items });
   return parsed.success ? parsed.data : emptyRuleCatalog();
 }
-/** Only the stage-two catalog and character definitions establish the canonical baseline. */
-export function buildInitialRuleState(blueprint: Pick<Blueprint, "relationships" | "characters"> & Partial<Pick<Blueprint, "workflowState">> & { itemCatalog?: { content: Record<string, unknown> } | null }): RuleState {
+/** Approved definitions and the independent item directory establish the canonical baseline. */
+export function buildInitialRuleState(blueprint: Pick<Blueprint, "relationships" | "characters"> & Partial<Pick<Blueprint, "workflowState" | "storyBible">> & { itemCatalog?: { content: Record<string, unknown> } | null }): RuleState {
   const state: RuleState = { attributes: {}, relationships: {}, inventory: {}, flags: {}, events: {} };
   const catalog = getRuleCatalog(blueprint);
   const plans = blueprint.workflowState?.outlinePlans.filter((plan) => plan.stageId === "characters");
@@ -443,7 +443,8 @@ export function buildInitialRuleState(blueprint: Pick<Blueprint, "relationships"
   for (const attribute of catalog.playerAttributes) write(nested(state.attributes, "player"), attribute.key, attribute.initial);
   for (const character of characters) for (const attribute of characterAttributes(character)) write(nested(state.attributes, character.id), attribute.key, attribute.initial);
   for (const metric of catalog.relationshipMetrics) if (subjectExists(metric.fromId, characters) && subjectExists(metric.toId, characters)) write(nested(nested(state.relationships, metric.fromId), metric.toId), metric.key, metric.initial);
-  const locations = [...new Set(catalog.items.flatMap((item) => item.initialLocations?.map((location) => location.location) ?? []))];
+  const declaredLocations = formal && blueprint.storyBible?.status === "APPROVED" ? blueprint.storyBible.content.locations : [];
+  const locations = [...new Set([...(Array.isArray(declaredLocations) ? declaredLocations.filter((location): location is string => typeof location === "string") : []), ...catalog.items.flatMap((item) => item.initialLocations?.map((location) => location.location) ?? [])])];
   for (const ownerId of ["player", ...characters.map((character) => character.id), ...locations.map(locationOwnerId)]) {
     for (const item of catalog.items) write(nested(state.inventory, ownerId), item.id, ownerId.startsWith("location:") ? item.initialLocations?.find((location) => locationOwnerId(location.location) === ownerId)?.quantity ?? 0 : item.initialOwners.find((owner) => owner.ownerId === ownerId)?.quantity ?? 0);
   }

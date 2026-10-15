@@ -63,6 +63,7 @@ function contractTarget(kind: EntityKind): { blueprint: Blueprint; row: Workflow
   switch (kind) {
     case "character": blueprint.characters.push(row); break;
     case "relationships": blueprint.relationships = row; break;
+    case "itemCatalog": blueprint.itemCatalog = row; break;
     case "ending": blueprint.endings.push(row); break;
     case "volume": blueprint.volumes.push(row); break;
     case "chapter": blueprint.chapters.push(row); break;

@@ -143,3 +143,20 @@ test("player may be an explicit transfer source and transfer preserves world inv
   if (transfer.ok) { assert.equal(transfer.state.inventory.player.token, 0); assert.equal(transfer.state.inventory.lin.token, 1); }
   assert.equal(initial.inventory.player.token, 1);
 });
+
+test("approved world locations with no allocation have a known zero inventory in the canonical baseline", () => {
+  const bp = blueprint(); bp.storyBible.content.locations.push("仓库");
+  const initial = buildInitialRuleState(bp as never);
+  assert.equal(evaluateCondition({ kind: "item", ownerId: "location:仓库", itemId: "token", op: "gte", value: 1 }, initial).status, "FALSE");
+  assert.equal(evaluateCondition({ kind: "item", ownerId: "location:仓库", itemId: "token", op: "eq", value: 0 }, initial).status, "TRUE");
+  assert.equal(initial.inventory["location:仓库"].token, 0);
+});
+
+test("unadopted optional branch drafts are not evidence that an acquisition path has been implemented", () => {
+  const bp = blueprint();
+  (bp.criticalBranches as unknown[]) = [{ id: "optional-branch", name: "备选探索", kind: "criticalBranch", status: "DRAFT", parentId: "chapter-1", content: { choices: [{ id: "take", label: "获得通行证", stateEffects: [{ kind: "transferItem", fromId: "location:旧馆", toId: "player", itemId: "token", quantity: 1, acquisitionPathId: "find-token" }] }] } }];
+  (bp.workflowState.outlinePlans as unknown[]) = [{ items: [{ id: "optional-branch", enabled: true, required: false }] }];
+  assert.deepEqual(itemPathBindings(bp as never, "token", "find-token"), []);
+  (bp.criticalBranches[0] as Record<string, unknown>).status = "APPROVED";
+  assert.equal(itemPathBindings(bp as never, "token", "find-token").length, 1);
+});

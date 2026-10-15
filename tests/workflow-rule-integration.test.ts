@@ -15,11 +15,13 @@ function fixture(): Blueprint {
   bp.characters[0].status = "APPROVED";
   bp.characters[0].content.dynamicAttributes = [{ key: "courage", label: "勇气", min: 0, max: 100, initial: 20 }];
   bp.relationships = row("relationships", "relationships");
+  bp.itemCatalog!.status = "APPROVED";
+  bp.itemCatalog!.content.summary = "本故事不使用道具";
   return bp;
 }
 
-test("规则底座位于第二阶段，Schema v5保留旧文本并撤销过期审批", () => {
-  assert.equal(BLUEPRINT_SCHEMA_VERSION, 5);
+test("规则底座位于第二阶段，Schema v6保留旧文本并撤销过期审批", () => {
+  assert.equal(BLUEPRINT_SCHEMA_VERSION, 6);
   assert.match(stages[1].name, /规则/);
   const old = fixture() as unknown as Record<string, unknown>;
   old.schemaVersion = 4;
@@ -33,7 +35,7 @@ test("规则底座位于第二阶段，Schema v5保留旧文本并撤销过期�
   delete ending.content.eligibilityRule;
   bp.endings.push(ending);
   const migrated = migrateBlueprint(old) as Blueprint;
-  assert.equal(migrated.schemaVersion, 5);
+  assert.equal(migrated.schemaVersion, 6);
   assert.deepEqual(migrated.endings[0].content.itemRequirements, ["需要旧钥匙"]);
   assert.equal(migrated.relationships!.status, "NEEDS_REVIEW");
   assert.equal(migrated.endings[0].status, "NEEDS_REVIEW");
@@ -63,9 +65,10 @@ test("初始世界不会允许绕过前置属性定义的另一份开局值", ()
 test("未采纳可选结局不阻塞最终检查，否定道具条件不要求获得来源", () => {
   const bp = fixture();
   const catalog = emptyRuleCatalog();
-  catalog.items.push({ id: "key", name: "钥匙", description: "", unique: true, consumable: false, stackable: false, initialOwners: [] });
+  bp.itemCatalog!.content.items = [{ id: "key", name: "钥匙", description: "尚未获取", purpose: "用于调查", keyItem: false, worldQuantity: 1, unique: true, consumable: false, stackable: false, initialOwners: [], initialLocations: [], characterLinks: [], acquisitionPaths: [] }];
   bp.relationships!.status = "APPROVED";
-  bp.relationships!.content.ruleCatalog = catalog;
+  const { items: _items, ...base } = catalog;
+  bp.relationships!.content.ruleCatalog = base;
   const ending = row("ending", "optional-ending");
   ending.status = "DRAFT";
   bp.endings.push(ending);
@@ -92,9 +95,12 @@ test("显式同步初态前保留旧值，命令不修改输入且同步后要�
   bp.relationships = row("relationships", "relationships");
   bp.relationships.status = "APPROVED";
   bp.relationships.content.summary = "已确认规则";
+  bp.itemCatalog!.status = "APPROVED";
+  bp.itemCatalog!.content.summary = "本故事不使用道具";
   const catalog = emptyRuleCatalog();
   catalog.flags.push({ key: "open", label: "门已开", type: "boolean", initial: false });
-  bp.relationships.content.ruleCatalog = catalog;
+  const { items: _items, ...base } = catalog;
+  bp.relationships.content.ruleCatalog = base;
   bp.initialWorldState = row("initialWorldState", "initial-world-state");
   bp.initialWorldState.content.flags = { open: true };
   const next = applyWorkflowCommand(bp, { type: "syncInitialRuleState" });

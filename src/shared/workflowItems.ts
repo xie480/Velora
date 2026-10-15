@@ -109,7 +109,7 @@ export function itemPathBindings(blueprint: Blueprint, itemId: string, pathId: s
   const plans = blueprint.workflowState.outlinePlans;
   for (const entity of [...blueprint.chapters, ...blueprint.criticalBranches]) {
     const plan = plans.flatMap((row) => row.items).find((row) => row.id === entity.id);
-    if (plan && !plan.enabled) continue;
+    if (plan && (!plan.enabled || !plan.required && entity.status !== "APPROVED")) continue;
     collect(entity, entity.content.stateEffects);
     if (entity.kind === "criticalBranch") for (const choice of entity.content.choices as Array<Record<string, unknown>> ?? []) collect(entity, choice.stateEffects, choice);
   }

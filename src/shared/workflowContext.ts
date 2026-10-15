@@ -1,9 +1,9 @@
 /** AI context projections are separate from persisted authoring documents and approval metadata. */
 import { z } from "zod";
-import { activeApprovedCharacters, allEntities, canReferenceEntity, chapterOrderKey, contentReferenceIds } from "./workflow.js";
+import { activeApprovedCharacters, allEntities, canReferenceEntity, chapterOrderKey, contentReferenceIds, entityStage, stageIds } from "./workflow.js";
 import type { Blueprint, EntityKind, OutlinePlan, ReferenceOwner, WorkflowEntity } from "./workflow.js";
 
-export const WORKFLOW_CONTEXT_GUIDANCE = "detail=full 表示完整创作字段，detail=summary 仅是带真实 ID 的摘录。摘要明确省略的内容不能被当作已知事实或完整审查依据；Story Bible 与当前目标保留全文。narrativeContext 按卷序号、章序号给出当前创作位置和前置历史；knowledge=approved 的内容才是已确认规划，knowledge=unwritten/unconfirmed/needsReview/rejected 的位置不提供故事事实，不能推测其已发生事件、人物状态或伏笔。immediatePreviousChapter 始终指紧邻前章，不得跳过未确认章节伪造衔接。卷规划是本卷目标与边界，不代表卷内事件已经发生；结局是未来达成条件，不是当前已发生结果。ruleAuthoringContext 完整保留已审批且启用的人物属性和规则目录；ruleCatalog=null 表示规则底座尚未审批，不能从草稿推导可引用定义。relatedRuleIds 对应前置实体投影中的人物和结局规则；只允许正式引用可引用实体列表中的真实 ID，历史位置本身不扩张引用权限。总体检查使用全部已审批且启用对象的创作全文，清单标示未采用范围；超出预算时须调整预算或内容后重新检查，不得凭摘要宣称通过。";
+export const WORKFLOW_CONTEXT_GUIDANCE = "detail=full 表示完整创作字段，detail=summary 仅是带真实 ID 的摘录。摘要明确省略的内容不能被当作已知事实或完整审查依据；Story Bible 与当前目标保留全文。narrativeContext 按卷序号、章序号给出当前创作位置和前置历史；knowledge=approved 的内容才是已确认规划，knowledge=unwritten/unconfirmed/needsReview/rejected 的位置不提供故事事实，不能推测其已发生事件、人物状态或伏笔。immediatePreviousChapter 始终指紧邻前章，不得跳过未确认章节伪造衔接。卷规划是本卷目标与边界，不代表卷内事件已经发生；结局是未来达成条件，不是当前已发生结果。ruleAuthoringContext 完整保留已审批且启用的人物属性、规则底座与唯一道具目录，catalogSources 标示来源阶段及审批状态；ruleCatalog=null 表示规则底座尚未审批，itemCatalog.content=null 表示尚无已审批道具目录，草稿不构成可引用定义。人物与规则底座目标不获得后置道具内容；结局及后续目标只获得已审批道具的完整数量、初态和获取路径，不能根据摘要或待审批草稿生成道具引用。道具目标的当前目录是待创作数据，同批稳定道具 ID 可以互引，已有 null 表示未配置而不是 always。relatedRuleIds 对应前置实体投影中的人物和结局规则；只允许正式引用可引用实体列表中的真实 ID，历史位置本身不扩张引用权限。总体检查使用全部已审批且启用对象的创作全文，清单标示未采用范围；超出预算时须调整预算或内容后重新检查，不得凭摘要宣称通过。";
 export const DEFAULT_WORKFLOW_INPUT_TOKEN_BUDGET = 128_000;
 export const MAX_WORKFLOW_PROMPT_BYTES = 2 * 1024 * 1024;
 const summaryTextLimit = 320;
@@ -14,6 +14,7 @@ const summaryFields: Record<EntityKind, string[]> = {
   storyBible: [],
   character: ["basicProfile", "identity", "personality", "shortTermGoal", "longTermGoal", "values", "dynamicAttributes"],
   relationships: ["summary", "ruleCatalog"],
+  itemCatalog: ["summary", "items"],
   ending: ["endingType", "outcome", "routes", "prerequisites", "eligibilityRule", "resolutionPoint", "priority"],
   volume: ["volumeNumber", "theme", "storyPhase", "conflict", "characterIds", "endingIds", "foreshadowing", "endingState"],
   chapter: ["chapterNumber", "storyPhase", "theme", "conflict", "summary", "startTime", "duration", "endCondition", "requiredBeats", "forbiddenEvents", "routes", "endingIds", "introducedForeshadowing", "resolvedForeshadowing", "retainedConditions", "stateEffects"],
@@ -26,6 +27,7 @@ const summaryFields: Record<EntityKind, string[]> = {
 const exactSummaryFields: Partial<Record<EntityKind, Set<string>>> = {
   character: new Set(["dynamicAttributes"]),
   relationships: new Set(["ruleCatalog"]),
+  itemCatalog: new Set(["items"]),
   ending: new Set(["eligibilityRule", "resolutionPoint", "priority"]),
   volume: new Set(["characterIds", "endingIds", "foreshadowing", "endingState"]),
   chapter: new Set(["endCondition", "routes", "endingIds", "introducedForeshadowing", "resolvedForeshadowing", "retainedConditions", "stateEffects"]),
@@ -38,10 +40,18 @@ export function ruleAuthoringContext(blueprint: Blueprint, owner?: ReferenceOwne
   if (owner && "stageId" in owner && owner.stageId === "story") return undefined;
   const adopted = (row: WorkflowEntity) => row.status === "APPROVED" && !blueprint.workflowState.outlinePlans.some((plan) => plan.items.some((item) => item.id === row.id && !item.enabled));
   const catalog = blueprint.relationships && adopted(blueprint.relationships) ? blueprint.relationships : null;
+  const ownerStage = owner ? "stageId" in owner ? owner.stageId : entityStage(owner.kind) : "review";
+  const itemsVisible = stageIds.indexOf(ownerStage) >= stageIds.indexOf("items");
+  const itemCatalog = itemsVisible && blueprint.itemCatalog && adopted(blueprint.itemCatalog) ? blueprint.itemCatalog : null;
+  const source = (row: WorkflowEntity | null | undefined, stageId: "characters" | "items") => ({
+    stageId, entityId: row?.id ?? null, status: row?.status ?? "NOT_CONFIGURED", approved: Boolean(row && adopted(row)),
+  });
   return {
-    policy: "只允许引用以下已审批且启用的完整规则定义。null 表示尚无已审批底座；草稿不是规则白名单。",
+    policy: "只允许引用以下已审批且启用的完整规则定义。null 表示尚无已审批目录；草稿不是规则白名单。道具路径声明不证明剧情可达。",
     catalogEntityId: catalog?.id ?? null,
-    ruleCatalog: catalog ? structuredClone(catalog.content.ruleCatalog) : null,
+    catalogSources: { base: source(blueprint.relationships, "characters"), ...(itemsVisible ? { items: source(blueprint.itemCatalog, "items") } : {}) },
+    ruleCatalog: catalog ? { ...structuredClone(catalog.content.ruleCatalog as Record<string, unknown>), items: itemCatalog ? structuredClone(itemCatalog.content.items ?? []) : [] } : null,
+    ...(itemsVisible ? { itemCatalog: { ...source(blueprint.itemCatalog, "items"), content: itemCatalog ? structuredClone(itemCatalog.content) : null } } : {}),
     characters: activeApprovedCharacters(blueprint).map((row) => ({ id: row.id, name: row.name, dynamicAttributes: structuredClone(row.content.dynamicAttributes ?? []) })),
   };
 }
@@ -179,8 +189,10 @@ export function referenceContext(
   for (const row of rows) {
     const localChapterPlan = row.kind === "chapterCharacterPlan" && row.parentId === owner?.parentId;
     const relationshipCast = owner && !("items" in owner) && owner.kind === "relationships" && row.kind === "character";
-    const initialWorldFacts = owner && !("items" in owner) && owner.kind === "initialWorldState" && ["character", "relationships", "gameSystem"].includes(row.kind);
-    if (localChapterPlan || relationshipCast || initialWorldFacts) fullIds.add(row.id);
+    const itemFacts = row.kind === "itemCatalog";
+    const itemFoundation = owner && !("items" in owner) && owner.kind === "itemCatalog" && ["character", "relationships"].includes(row.kind);
+    const initialWorldFacts = owner && !("items" in owner) && owner.kind === "initialWorldState" && ["character", "relationships", "itemCatalog", "gameSystem"].includes(row.kind);
+    if (localChapterPlan || relationshipCast || itemFacts || itemFoundation || initialWorldFacts) fullIds.add(row.id);
   }
   const linkedIds = owner
     ? "items" in owner ? owner.items.flatMap((item) => item.relatedIds) : contentReferenceIds(owner)
