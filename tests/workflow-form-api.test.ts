@@ -111,6 +111,147 @@ test("Empty StoryInput fill requires selected keys, preserves unselected fields,
   assert.equal(schema.safeParse({ name: "n", genre: "g", notes: "未选择的覆盖" }).success, false);
 });
 
+test("Selected empty StoryInput fields trigger one repair request without replacing first-pass values", async () => {
+  const responses: unknown[] = [
+    { name: "   ", genre: "首轮类型" },
+    { name: "灯塔谜案", genre: "补发不得覆盖的类型" },
+  ];
+  const prompts: string[] = [];
+  const routes = api.createWorkflowRoutes(async (prompt) => {
+    prompts.push(prompt);
+    return responses[prompts.length - 1];
+  });
+  let state = working();
+  const started = await routes.request("/fill", request({ revision: state.revision, targetId: "story-input", prompt: "填写海港悬疑故事名称和类型", fields: ["name", "genre"] }));
+  assert.equal(started.status, 202);
+  state = await finished(routes);
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1], /自动补全/);
+  assert.match(prompts[1], /名称（字段 name）/);
+  assert.equal(state.blueprint.storyInput.name, "灯塔谜案");
+  assert.equal(state.blueprint.storyInput.genre, "首轮类型");
+});
+
+test("Undecided placeholders repair once while explicit absence keeps its JSON type", async () => {
+  let calls = 0;
+  const routes = api.createWorkflowRoutes(async (prompt) => {
+    calls++;
+    assert.match(prompt, /确定创作结论/);
+    return calls === 1 ? { background: "尚未明确", presetEvents: [], notes: "无" } : { background: "现代海港，旧灯塔即将拆除。", presetEvents: [], notes: "不得覆盖的补发说明" };
+  });
+  let state = working();
+  assert.equal((await routes.request("/fill", request({ revision: state.revision, targetId: "story-input", prompt: "确定故事背景，没有预设事件和额外说明", fields: ["background", "presetEvents", "notes"] }))).status, 202);
+  state = await finished(routes);
+  assert.equal(calls, 2);
+  assert.equal(state.blueprint.storyInput.background, "现代海港，旧灯塔即将拆除。");
+  assert.deepEqual(state.blueprint.storyInput.presetEvents, []);
+  assert.equal(state.blueprint.storyInput.notes, "无");
+  assert.equal(state.blueprint.workflowState.generationError, null);
+});
+
+test("One-click fill filters authored fields and protects mixed outline cells on the server", async () => {
+  const initial = characterDrafts();
+  const plan = initial.workflowState.outlinePlans.find((row) => row.id === "outline-characters")!;
+  plan.items[0].purpose = "手填定位必须保留";
+  plan.items[1].purpose = "";
+  let captured = "";
+  const routes = api.createWorkflowRoutes(async (prompt) => {
+    captured = prompt;
+    return { items: plan.items.map((item) => ({ id: item.id, purpose: item === plan.items[0] ? "模型企图重写" : "补全同事在调查中的作用" })) };
+  });
+  let state = working(initial);
+  assert.equal((await routes.request("/fill", request({ revision: state.revision, targetId: plan.id, prompt: "一键补全", fields: ["name", "purpose"], mode: "fillMissing" }))).status, 202);
+  state = await finished(routes);
+  const completed = state.blueprint.workflowState.outlinePlans.find((row) => row.id === plan.id)!;
+  assert.equal(completed.items[0].purpose, "手填定位必须保留");
+  assert.equal(completed.items[1].purpose, "补全同事在调查中的作用");
+  assert.deepEqual(completed.items.map((item) => item.name), plan.items.map((item) => item.name));
+  assert.match(captured, /仅对空白字段/);
+  assert.deepEqual(JSON.parse(captured.split("输出 JSON Schema（选中字段必须全部返回）：\n")[1].split("\n\n")[0]).properties.items.items.required.sort(), ["id", "purpose"]);
+});
+
+test("One-click entity fill preserves authored text and no-op requests never call a model", async () => {
+  const initial = characterDrafts();
+  const row = initial.characters[0];
+  row.content.identity = "灯塔管理员";
+  let calls = 0;
+  const routes = api.createWorkflowRoutes(async () => { calls++; return { content: { family: "无", likes: [] } }; });
+  let state = working(initial);
+  assert.equal((await routes.request("/fill", request({ revision: state.revision, targetId: row.id, prompt: "一键补全", fields: ["identity", "family", "likes"], mode: "fillMissing" }))).status, 202);
+  state = await finished(routes);
+  assert.equal(state.blueprint.characters[0].content.identity, "灯塔管理员");
+  assert.equal(state.blueprint.characters[0].content.family, "无");
+  assert.deepEqual(state.blueprint.characters[0].content.likes, []);
+  const result = await routes.request("/fill", request({ revision: state.revision, targetId: row.id, prompt: "一键补全", fields: ["identity", "family"], mode: "fillMissing" }));
+  assert.equal(result.status, 409);
+  assert.equal(calls, 1);
+  assert.equal(store.getWorkflowResponse().revision, state.revision);
+});
+
+test("Repeated undecided outputs never persist partial first-pass content", async () => {
+  let calls = 0;
+  const routes = api.createWorkflowRoutes(async () => { calls++; return { name: "首轮有效名称", background: "背景：待补充" }; });
+  let state = working();
+  await routes.request("/fill", request({ revision: state.revision, targetId: "story-input", prompt: "生成确定设定", fields: ["name", "background"] }));
+  state = await finished(routes);
+  assert.equal(calls, 2);
+  assert.equal(state.blueprint.storyInput.name, "");
+  assert.equal(state.blueprint.storyInput.background, "");
+  assert.match(state.blueprint.workflowState.generationError ?? "", /不确定结论/);
+});
+
+test("A missing nested entity field triggers one repair request", async () => {
+  const initial = characterDrafts();
+  const character = initial.characters[1];
+  let calls = 0;
+  const routes = api.createWorkflowRoutes(async () => {
+    calls++;
+    return calls === 1 ? { content: {} } : { content: { identity: "失踪者的同事" } };
+  });
+  let state = working(initial);
+  const started = await routes.request("/fill", request({ revision: state.revision, targetId: character.id, prompt: "补充人物身份", fields: ["identity"] }));
+  assert.equal(started.status, 202);
+  state = await finished(routes);
+  assert.equal(calls, 2);
+  assert.equal(state.blueprint.characters.find((row) => row.id === character.id)?.content.identity, "失踪者的同事");
+});
+
+test("Outline repair replaces only empty cells for the matching item", async () => {
+  const initial = characterDrafts();
+  const plan = initial.workflowState.outlinePlans.find((row) => row.id === "outline-characters")!;
+  let calls = 0;
+  const routes = api.createWorkflowRoutes(async () => {
+    calls++;
+    return { items: plan.items.map((item, index) => ({
+      id: item.id,
+      purpose: calls === 1 && index === 0 ? "" : calls === 1 ? "首轮人物定位" : "补发人物定位",
+    })) };
+  });
+  let state = working(initial);
+  const started = await routes.request("/fill", request({ revision: state.revision, targetId: plan.id, prompt: "补全人物定位", fields: ["purpose"] }));
+  assert.equal(started.status, 202);
+  state = await finished(routes);
+  const completed = state.blueprint.workflowState.outlinePlans.find((row) => row.id === plan.id)!;
+  assert.equal(calls, 2);
+  assert.equal(completed.items[0].purpose, "补发人物定位");
+  assert.equal(completed.items[1].purpose, "首轮人物定位");
+});
+
+test("A single repair that still leaves a selected field empty fails without a partial write", async () => {
+  let calls = 0;
+  const routes = api.createWorkflowRoutes(async () => {
+    calls++;
+    return { name: "" };
+  });
+  let state = working();
+  const started = await routes.request("/fill", request({ revision: state.revision, targetId: "story-input", prompt: "填写故事名称", fields: ["name"] }));
+  assert.equal(started.status, 202);
+  state = await finished(routes);
+  assert.equal(calls, 2);
+  assert.equal(state.blueprint.storyInput.name, "");
+  assert.match(state.blueprint.workflowState.generationError ?? "", /补全后仍有勾选字段为空/);
+});
+
 test("Entity name-only and partial fills preserve content/source without requiring previous same-stage approval", async () => {
   const initial = characterDrafts();
   const bob = initial.characters[1];

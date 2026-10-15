@@ -1,11 +1,12 @@
 import { z } from "zod";
 import { boundedReviewIssues, getStoryRequirements, runNarrativeQualityChecks } from "./workflowQuality.js";
+import { DECISIVE_AUTHORING_GUIDANCE, ENDING_DESIGN_GUIDANCE, endingDesignContext, endingTypesForTarget, hasUncertainAuthoringValue } from "./workflowAuthoringAI.js";
 import {
   BLUEPRINT_SCHEMA_VERSION, allEntities, allowedReferenceEntities, blueprintSchema, entityStage, rebuildBlueprintDependencies, contentReferenceIds, contentSchemas,
   emptyContent, entityApprovalErrors, entityFields, missingRequiredStoryInputFields, outlineItemSchema, reviewIssueSchema, stageIds,
   characterIntentName, normalizeCharacterName, storyInputSchema, storyInputToBibleIntent, validateBlueprintStructure, workflowCommandSchema,
 } from "./workflow.js";
-import { fullEntityContext, outlineContext, referenceContext, WORKFLOW_CONTEXT_GUIDANCE } from "./workflowContext.js";
+import { fullEntityContext, narrativeAuthoringContext, outlineContext, referenceContext, WORKFLOW_CONTEXT_GUIDANCE } from "./workflowContext.js";
 import type {
   Blueprint, Content, EntityKind, OutlineItem, OutlinePlan, ReviewIssue,
   StageId, StageStatus, WorkflowCommand, WorkflowEntity, WorkflowProviderContext,
@@ -129,7 +130,20 @@ function configureStructure(blueprint: Blueprint, counts: number[]): void {
   const removedChapters = blueprint.chapters.filter((chapter) => !desired.has(chapter.parentId ?? "") || Number(chapter.content.chapterNumber) > (desired.get(chapter.parentId ?? "") ?? 0));
   const removedIds = new Set([...removedVolumes, ...removedChapters].map((row) => row.id));
   const related = allEntities(blueprint).filter((row) => removedIds.has(row.id) || (row.parentId && removedIds.has(row.parentId)));
-  if (related.some((row) => row.status !== "DRAFT" || row.revision > 0)) throw new WorkflowError("缩减卷章会移除已有创作内容，请先保留版本；当前仅允许移除未生成的空白结构");
+  for (const row of related) removedIds.add(row.id);
+  if (related.some((row) => {
+    if (row.status !== "DRAFT" || row.revision > 0 || row.userModified || row.source === "USER") return true;
+    const blank = emptyContent(row.kind);
+    return Object.entries(row.content).some(([key, value]) => key !== "volumeNumber" && key !== "chapterNumber" && JSON.stringify(value) !== JSON.stringify(blank[key]));
+  })) throw new WorkflowError("缩减卷章会移除已有创作内容，请先保留版本；当前仅允许移除未生成的空白结构");
+  const removedPlans = blueprint.workflowState.outlinePlans.filter((plan) => plan.stageId === "branches" && removedIds.has(plan.parentId ?? ""));
+  const removedPlanIds = new Set(removedPlans.map((plan) => plan.id));
+  if (removedPlans.some((plan) => plan.status !== "DRAFT" || plan.revision > 0 || plan.userModified || plan.items.length > 0)) throw new WorkflowError("缩减卷章会移除已填写的章节分支规划；当前仅允许移除未填写的空白结构");
+  if (blueprint.workflowState.additionSuggestions.some((suggestion) => removedPlanIds.has(suggestion.outlineId))) throw new WorkflowError("缩减卷章会移除新增建议所属的章节分支规划；请先保留版本，新增建议不能随结构静默删除");
+  const hasRetainedReference = allEntities(blueprint).some((row) => !removedIds.has(row.id) && contentReferenceIds(row).some((id) => removedIds.has(id)))
+    || blueprint.workflowState.outlinePlans.some((plan) => !removedPlanIds.has(plan.id) && plan.items.some((item) => item.relatedIds.some((id) => removedIds.has(id))))
+    || blueprint.workflowState.additionSuggestions.some((suggestion) => suggestion.item.relatedIds.some((id) => removedIds.has(id)));
+  if (hasRetainedReference) throw new WorkflowError("缩减卷章的对象仍被其他创作内容或清单引用，请先处理引用后再调整结构");
   blueprint.volumes = counts.map((_, index) => {
     const row = blueprint.volumes[index] ?? entity("volume", `volume-${index + 1}`, `第 ${index + 1} 卷`);
     if (previousCounts[index] !== counts[index] && row.status !== "DRAFT") { row.status = "NEEDS_REVIEW"; row.reviewReasons = [...new Set([...row.reviewReasons, "本卷章节数量已修改"])]; }
@@ -399,11 +413,11 @@ const generatedOutlineItemSchema = outlineItemSchema.omit({ id: true, userModifi
 const outlineResultSchema = z.object({ items: z.array(generatedOutlineItemSchema).max(100) }).strict();
 const generatedAdditionSchema = z.object({ outlineId: z.string().min(1).max(100).regex(/^[a-zA-Z0-9_-]+$/), ...generatedOutlineItemSchema.extend({ source: z.literal("AI") }).shape }).strict();
 const reviewResultSchema = z.object({ issues: z.array(reviewIssueSchema.omit({ id: true })).max(1000) }).strict();
-function entityResultSchema(kind: EntityKind): z.ZodType {
+function entityResultSchema(kind: EntityKind, blueprint?: Blueprint, targetId?: string): z.ZodType {
   // Draft defaults must not turn omissions in a full AI replacement into silent content deletion.
   const draftShape = contentSchemas[kind].shape as Record<string, z.ZodType>;
   const generatedContent = z.object(Object.fromEntries(Object.entries(draftShape).map(([key, schema]) => [
-    key, schema instanceof z.ZodDefault ? schema.unwrap() as z.ZodType : schema,
+    key, kind === "ending" && key === "endingType" && blueprint && targetId ? z.enum(endingTypesForTarget(blueprint, targetId)) : schema instanceof z.ZodDefault ? schema.unwrap() as z.ZodType : schema,
   ]))).strict();
   return z.object({ content: generatedContent, additionSuggestions: z.array(generatedAdditionSchema).max(30).optional() }).strict();
 }
@@ -411,12 +425,13 @@ export function getGenerationTarget(blueprint: Blueprint, targetId: string): { k
   const plan = blueprint.workflowState.outlinePlans.find((row) => row.id === targetId);
   const targetEntity = targetId === "blueprint-review" || plan ? undefined : findEntity(blueprint, targetId);
   const owner = plan ?? targetEntity;
+  const narrativeContext = targetId === "blueprint-review" ? undefined : narrativeAuthoringContext(blueprint, owner);
   const targetStage: StageId = plan?.stageId ?? (targetEntity ? entityStage(targetEntity.kind) : "review");
   const { volumeChapterCounts: _counts, ...creativeInput } = blueprint.storyInput;
-  const fixedChapterStructure = blueprint.volumes.map((volume) => ({
+  const fixedChapterStructure = [...blueprint.volumes].sort((left, right) => Number(left.content.volumeNumber) - Number(right.content.volumeNumber) || left.id.localeCompare(right.id)).map((volume) => ({
     volumeId: volume.id,
     volumeNumber: Number(volume.content.volumeNumber),
-    chapterNumbers: blueprint.chapters.filter((chapter) => chapter.parentId === volume.id).map((chapter) => Number(chapter.content.chapterNumber)),
+    chapterNumbers: blueprint.chapters.filter((chapter) => chapter.parentId === volume.id).map((chapter) => Number(chapter.content.chapterNumber)).sort((left, right) => left - right),
   }));
   const sourceRows = owner ? allowedReferenceEntities(blueprint, owner) : allEntities(blueprint);
   const scopes = blueprint.workflowState.outlinePlans.filter((scope) => stageIndex(scope.stageId) <= stageIndex(targetStage) && (scope.stageId !== "branches" || scope.stageId !== targetStage || scope.parentId === owner?.parentId));
@@ -424,6 +439,7 @@ export function getGenerationTarget(blueprint: Blueprint, targetId: string): { k
     ...(targetEntity?.kind === "storyBible" ? { storyInput: creativeInput } : {}),
     ...(stageIndex(targetStage) >= stageIndex("chapters") ? { fixedChapterStructure, requirementCatalog: getStoryRequirements(blueprint) } : {}),
     approvedEntities: referenceContext(blueprint, owner, sourceRows.filter((row) => row.status === "APPROVED" && enabledEntity(blueprint, row)), targetId === "blueprint-review" ? "review" : "authoring"),
+    ...(narrativeContext ? { narrativeContext } : {}),
     outlineScopes: scopes.map((scope) => ({ ...outlineContext(scope, targetId === "blueprint-review" ? "full" : "summary"), kind: plannedKinds[scope.stageId] })),
     contextPolicy: WORKFLOW_CONTEXT_GUIDANCE,
     constraints: "只进行游戏开始前的静态创作规划。后续创作的故事事实与用户约束以已审批 Story Bible 为准，并只引用上下文中允许且已审批的前置对象；不得把后置结局、卷章、分支或系统绑定到前置设定。必须保留并落实 Story Bible 中的预设人物和预设结局；人物候选是可选参考，允许按剧情需要纳入或舍弃；预设事件、分支、必须内容和禁改设定应落实到合适的章节或分支详情。预设文字是创作要求，不是正式对象 ID 或引用。未采用的可选草稿和已禁用人物不参与初始世界状态。禁止正文、对白、Runtime、Scene、Agent 或时间 Tick。",
@@ -433,13 +449,13 @@ export function getGenerationTarget(blueprint: Blueprint, targetId: string): { k
     const characterPrompt = plan.stageId === "characters"
       ? "人物阶段必须将 Story Bible 的每个 presetCharacters 预设人物纳入清单，使用作者原名、USER 来源、enabled=true、required=true。sourceCharacterCandidates 是可取舍候选；可以选择适合故事的候选，也可以完全不纳入，不适合的候选无需保留在清单中。纳入候选时使用 USER 来源且 required=false；新提出的人物使用 AI 来源。至少保留一个启用的必需人物。"
       : "";
-    return { kind: "outline", schema: outlineResultSchema, context: { ...sharedContext, stageId: plan.stageId, parentId: plan.parentId, existingItems: outlineContext(plan).items }, prompt: [`只规划 ${plan.name}，项目类型固定为 ${plannedKinds[plan.stageId]}，作用范围固定为当前阶段/章节。每个项目说明目的与引用，用户提供的预设或已纳入候选用 USER 来源，AI 新增用 AI 来源。不生成详情，不返回 ID 或审批状态。分支可为空以表示本章无必要关键分支。系统可列 enabled=false 的不建议项目。`, characterPrompt].filter(Boolean).join(" ") };
+    return { kind: "outline", schema: outlineResultSchema, context: { ...sharedContext, stageId: plan.stageId, parentId: plan.parentId, existingItems: outlineContext(plan).items, ...(plan.stageId === "endings" ? { endingDesign: endingDesignContext(blueprint) } : {}) }, prompt: [DECISIVE_AUTHORING_GUIDANCE, `只规划 ${plan.name}，项目类型固定为 ${plannedKinds[plan.stageId]}，作用范围固定为当前阶段/章节。每个项目说明目的与引用，用户提供的预设或已纳入候选用 USER 来源，AI 新增用 AI 来源。不生成详情，不返回 ID 或审批状态。分支可为空以表示本章无必要关键分支。系统可列 enabled=false 的不建议项目。`, characterPrompt, plan.stageId === "endings" ? `${ENDING_DESIGN_GUIDANCE} 在 purpose 中明确每条结局拟采用的类型、最终状态、代价与独立条件；只规划差异，不提前生成详情。` : ""].filter(Boolean).join(" ") };
   }
   const row = targetEntity!;
   const storyBiblePrompt = row.kind === "storyBible" ? "根据基础创作表单生成完整 Story Bible；明确整理世界事实、规则、冲突和故事起点，并确保每项基础表单意图都保留在对应的 source 字段中。" : "";
   const ownerOutline = outlineForEntity(blueprint, row);
   const evidencePrompt = ["chapter", "criticalBranch"].includes(row.kind) ? "完整 content 必须包含 requirementEvidence（允许空数组）；证据条目只能使用 requirementCatalog 中真实的要求 id、要求原文快照和当前对象具体落实或核对的依据。记录依据不代表语义已经自动验证，不得伪造落实结论。" : "";
-  return { kind: "entity", schema: entityResultSchema(row.kind), context: { ...sharedContext, target: fullEntityContext(row), outline: ownerOutline ? outlineContext(ownerOutline, "summary") : undefined, fields: entityFields[row.kind] }, prompt: [storyBiblePrompt, `只生成 ${row.name} (${row.kind}) 这一个审批单元。返回包含全部已定义字段的完整 content，不改变名称、ID、父级、类型、清单或审批状态。保持用户不可变事实。卷序号/章序号必须保持。关键分支每个选项包含实际效果；人物属性必须遵循其独立定义。如果确实发现需要新增清单项目，只能在可选 additionSuggestions 提出当前或前置阶段的独立建议，outlineId 必须取上下文中允许的已有清单作用范围，kind 必须匹配，source 必须 AI；不能提出后置阶段项目。不得返回项目 ID、详情或审批状态，不得直接扩张清单；用户先批准建议、再确认清单后才会创建草稿。`, evidencePrompt].filter(Boolean).join(" ") };
+  return { kind: "entity", schema: entityResultSchema(row.kind, blueprint, row.id), context: { ...sharedContext, target: fullEntityContext(row), outline: ownerOutline ? outlineContext(ownerOutline, "summary") : undefined, fields: entityFields[row.kind], ...(row.kind === "ending" ? { endingDesign: endingDesignContext(blueprint) } : {}) }, prompt: [DECISIVE_AUTHORING_GUIDANCE, storyBiblePrompt, row.kind === "ending" ? ENDING_DESIGN_GUIDANCE : "", `只生成 ${row.name} (${row.kind}) 这一个审批单元。返回包含全部已定义字段的完整 content，不改变名称、ID、父级、类型、清单或审批状态。保持用户不可变事实。卷序号/章序号必须保持。关键分支每个选项包含实际效果；人物属性必须遵循其独立定义。如果确实发现需要新增清单项目，只能在可选 additionSuggestions 提出当前或前置阶段的独立建议，outlineId 必须取上下文中允许的已有清单作用范围，kind 必须匹配，source 必须 AI；不能提出后置阶段项目。不得返回项目 ID、详情或审批状态，不得直接扩张清单；用户先批准建议、再确认清单后才会创建草稿。`, evidencePrompt].filter(Boolean).join(" ") };
 }
 export function completeGeneration(input: Blueprint, targetId: string, result: unknown, token?: string): Blueprint {
   const active = input.workflowState.activeGeneration;
@@ -495,9 +511,11 @@ export function completeGeneration(input: Blueprint, targetId: string, result: u
     validateOutline(blueprint, plan); touch(blueprint, plan.stageId);
   } else {
     const row = findEntity(blueprint, targetId);
-    const validation = entityResultSchema(row.kind).safeParse(result);
+    const validation = entityResultSchema(row.kind, blueprint, row.id).safeParse(result);
     if (!validation.success) throw new WorkflowError("AI 生成内容不完整或字段无效，请按当前 Schema 返回完整内容。");
     const parsed = validation.data as { content: Content; additionSuggestions?: z.infer<typeof generatedAdditionSchema>[] };
+    const generatedFields = Object.fromEntries(Object.entries(parsed.content).filter(([key]) => !key.startsWith("source") && !["presetCharacters", "presetEvents", "presetBranches", "presetEndings", "requiredContent", "forbiddenChanges", "requirementEvidence"].includes(key)));
+    if (hasUncertainAuthoringValue(generatedFields)) throw new WorkflowError("AI 生成包含不确定占位，请给出明确创作结论；原有内容已保留。");
     if ((row.kind === "volume" && parsed.content.volumeNumber !== row.content.volumeNumber) || (row.kind === "chapter" && parsed.content.chapterNumber !== row.content.chapterNumber)) throw new WorkflowError("AI 输出不得改变固定卷章结构");
     row.content = parsed.content as WorkflowEntity["content"];
     if (row.kind === "storyBible") {

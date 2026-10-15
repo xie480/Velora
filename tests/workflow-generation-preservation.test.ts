@@ -79,8 +79,12 @@ test("AI full-content contracts require every defined field while ordinary draft
     const { blueprint, row } = contractTarget(kind);
     const schema = getGenerationTarget(blueprint, row.id).schema;
     const complete = emptyContent(kind);
-    assert.equal(schema.safeParse({ content: complete }).success, true, `${kind}: complete shape`);
     assert.deepEqual(contentSchemas[kind].parse({}), complete, `${kind}: manual draft defaults`);
+    if (kind === "ending") {
+      assert.equal(schema.safeParse({ content: complete }).success, false, "empty draft classification cannot be generated");
+      complete.endingType = "TRUE";
+    }
+    assert.equal(schema.safeParse({ content: complete }).success, true, `${kind}: complete shape`);
     for (const field of entityFields[kind]) {
       const incomplete = { ...complete };
       delete incomplete[field.key];

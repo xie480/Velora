@@ -5,7 +5,7 @@ import { allEntities, allowedReferenceEntities, blueprintForExchange, canReferen
 import type { Blueprint, WorkflowEntity } from "../src/shared/workflow.js";
 import { applyWorkflowCommand, createBlueprint, getGenerationTarget } from "../src/shared/workflowEngine.js";
 import { getFormFillTarget } from "../src/shared/workflowFormAI.js";
-import { DEFAULT_WORKFLOW_INPUT_TOKEN_BUDGET, MAX_WORKFLOW_PROMPT_BYTES, evaluateWorkflowPromptBudget, fullEntityContext, outlineContext, referenceContext, safeWorkflowValidationIssues } from "../src/shared/workflowContext.js";
+import { DEFAULT_WORKFLOW_INPUT_TOKEN_BUDGET, MAX_WORKFLOW_PROMPT_BYTES, evaluateWorkflowPromptBudget, fullEntityContext, narrativeAuthoringContext, outlineContext, referenceContext, safeWorkflowValidationIssues } from "../src/shared/workflowContext.js";
 
 function contextFixture() {
   const blueprint = applyWorkflowCommand(createBlueprint(), { type: "configureChapters", counts: [3] });
@@ -101,6 +101,109 @@ test("Interleaved imported chapter arrays preserve canonical predecessor context
   previous.parentId = current.volumes[0].id;
   current.chapters = current.chapters.filter((row) => row.id !== previous.id);
   assert.equal(canReferenceEntity(current, owner, previous), false);
+});
+
+test("Volume continuity follows canonical order across imported arrays and retains the adjacent chapter in full", () => {
+  const blueprint = applyWorkflowCommand(createBlueprint(), { type: "configureChapters", counts: [2, 2, 1] });
+  const [firstVolume, currentVolume, futureVolume] = blueprint.volumes;
+  const [first, adjacent, current, next, future] = blueprint.chapters;
+  firstVolume.status = "APPROVED";
+  firstVolume.content.endingState = "旧港已封锁，主角仍持有印章。".repeat(80);
+  first.status = adjacent.status = "APPROVED";
+  first.content.retainedConditions = Array.from({ length: 8 }, (_, index) => `必须保留的历史条件 ${index}`);
+  first.content.introducedForeshadowing = Array.from({ length: 8 }, (_, index) => `仍需回收的伏笔 ${index}`);
+  adjacent.content.summary = "紧邻前章的完整规划".repeat(100);
+  adjacent.content.endCondition = "印章交由主角保管";
+  adjacent.content.retainedConditions = ["印章尚未使用"];
+  futureVolume.status = future.status = "APPROVED";
+  futureVolume.content.endingState = "后置卷的秘密，不得倒写前卷";
+  future.content.summary = "后置章的秘密，不得倒写前章";
+  blueprint.volumes = [futureVolume, currentVolume, firstVolume];
+  blueprint.chapters = [future, next, adjacent, current, first];
+  const generated = getGenerationTarget(blueprint, currentVolume.id).context as {
+    narrativeContext: NonNullable<ReturnType<typeof narrativeAuthoringContext>>;
+    fixedChapterStructure: Array<{ volumeId: string; chapterNumbers: number[] }>;
+  };
+  const context = generated.narrativeContext;
+  assert.deepEqual(context.previousVolumes.map((row) => row.id), [firstVolume.id]);
+  assert.deepEqual(context.previousChapters.map((row) => row.id), [first.id]);
+  const immediate = context.immediatePreviousChapter;
+  assert.ok(immediate?.detail === "full");
+  assert.deepEqual(immediate.content, adjacent.content);
+  assert.equal(immediate.knowledge, "approved");
+  const older = context.previousChapters[0];
+  assert.ok(older.detail === "summary");
+  assert.deepEqual(older.summary.fields.retainedConditions, first.content.retainedConditions);
+  assert.deepEqual(older.summary.fields.introducedForeshadowing, first.content.introducedForeshadowing);
+  const volumeSummary = context.previousVolumes[0];
+  assert.ok(volumeSummary.detail === "summary");
+  assert.equal(volumeSummary.summary.fields.endingState, firstVolume.content.endingState);
+  assert.doesNotMatch(JSON.stringify(context), /后置卷的秘密|后置章的秘密/);
+  assert.deepEqual(generated.fixedChapterStructure.map((row) => row.volumeId), [firstVolume.id, currentVolume.id, futureVolume.id]);
+  assert.deepEqual(generated.fixedChapterStructure[0].chapterNumbers, [1, 2]);
+  assert.deepEqual((getFormFillTarget(blueprint, currentVolume.id, ["conflict"]).context as { narrativeContext: unknown }).narrativeContext, context);
+});
+
+test("Unconfirmed immediate history remains an explicit gap, never a fabricated known state", () => {
+  const blueprint = applyWorkflowCommand(createBlueprint(), { type: "configureChapters", counts: [3, 1] });
+  const [first, adjacent, owner, future] = blueprint.chapters;
+  const [parent, laterVolume] = blueprint.volumes;
+  parent.status = "APPROVED";
+  parent.content.endingState = "本卷未来目标，不代表当前已经完成";
+  first.status = "APPROVED";
+  first.content.summary = "较早的已确认事实";
+  adjacent.status = "PENDING_REVIEW";
+  adjacent.content.summary = "尚未批准的草稿事件，不能用作事实";
+  laterVolume.status = future.status = "APPROVED";
+  laterVolume.content.endingState = "后置卷秘密";
+  const generated = getGenerationTarget(blueprint, owner.id).context as {
+    narrativeContext: NonNullable<ReturnType<typeof narrativeAuthoringContext>>;
+    approvedEntities: Array<{ id: string }>;
+  };
+  assert.equal(generated.narrativeContext.immediatePreviousChapter?.id, adjacent.id);
+  assert.equal(generated.narrativeContext.immediatePreviousChapter?.knowledge, "unconfirmed");
+  assert.equal(generated.narrativeContext.immediatePreviousChapter?.detail, "unavailable");
+  assert.equal(Object.hasOwn(generated.narrativeContext.immediatePreviousChapter!, "content"), false);
+  assert.equal(generated.narrativeContext.parentVolumePlan?.id, parent.id);
+  assert.equal(generated.approvedEntities.some((row) => row.id === laterVolume.id || row.id === future.id), false);
+  assert.doesNotMatch(JSON.stringify(generated), /尚未批准的草稿事件|后置卷秘密/);
+  for (const [state, knowledge] of [["DRAFT", "unwritten"], ["NEEDS_REVIEW", "needsReview"], ["REJECTED", "rejected"]] as const) {
+    adjacent.status = state;
+    const context = narrativeAuthoringContext(blueprint, owner)!;
+    assert.equal(context.immediatePreviousChapter?.knowledge, knowledge);
+    assert.equal(context.immediatePreviousChapter?.detail, "unavailable");
+    assert.doesNotMatch(JSON.stringify(context), /尚未批准的草稿事件/);
+  }
+});
+
+test("Chapter generation and form fills retain related cast and ending constraints without summary truncation", () => {
+  const blueprint = contextFixture();
+  const [relatedCharacter, historicalCharacter] = blueprint.characters;
+  const ending = blueprint.endings[0];
+  historicalCharacter.content.values = "人物不可违背的底线".repeat(100);
+  ending.content.forbiddenEvents = Array.from({ length: 8 }, (_, index) => `结局禁止事件 ${index}`);
+  ending.content.requiredEvents = ["结局必须保留的条件".repeat(100)];
+  blueprint.chapters[0].content.endingIds = [ending.id];
+  blueprint.volumes[0].content.characterIds = [relatedCharacter.id, historicalCharacter.id];
+  const owner = blueprint.chapters[2];
+  const generated = getGenerationTarget(blueprint, owner.id).context as {
+    approvedEntities: ReturnType<typeof referenceContext>;
+    narrativeContext: NonNullable<ReturnType<typeof narrativeAuthoringContext>>;
+  };
+  const form = getFormFillTarget(blueprint, owner.id, ["summary"]).context as {
+    referenceEntities: ReturnType<typeof referenceContext>; narrativeContext: unknown;
+  };
+  assert.deepEqual(form.narrativeContext, generated.narrativeContext);
+  for (const contexts of [generated.approvedEntities, form.referenceEntities]) {
+    for (const entity of [relatedCharacter, historicalCharacter, ending]) {
+      const row = contexts.find((candidate) => candidate.id === entity.id);
+      assert.ok(row?.detail === "full", entity.id);
+      assert.deepEqual(row.content, entity.content);
+    }
+  }
+  assert.ok(generated.narrativeContext.relatedRuleIds.includes(ending.id));
+  assert.doesNotMatch(JSON.stringify(generated.narrativeContext), /"status"|"revision"|"dependencies"|"userModified"|"reviewReasons"/);
+  assert.equal(evaluateWorkflowPromptBudget(JSON.stringify(generated), "1").allowed, false, "continuity inputs still pass through the existing budget guard");
 });
 
 test("Outline and form context omit runtime metadata while retaining full editable targets", () => {

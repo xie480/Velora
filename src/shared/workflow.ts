@@ -66,7 +66,8 @@ const nestedNumbers = z.record(idSchema, z.record(idSchema, z.number()));
 const overrides: Partial<Record<EntityKind, Record<string, z.ZodType>>> = {
   character: { dynamicAttributes: z.array(attributeSchema).max(100).default([]) },
   relationships: { relationships: z.array(relationshipSchema).max(1000).default([]) },
-  ending: { endingType: z.enum(["NORMAL", "HAPPY", "BAD", "FAKE", "TRUE", "SECRET", "SPECIAL"]).default("NORMAL") },
+  // Blank is an unfilled draft; generated content and approval still require a concrete classification.
+  ending: { endingType: z.enum(["", "NORMAL", "HAPPY", "BAD", "FAKE", "TRUE", "SECRET", "SPECIAL"]).default("") },
   chapterCharacterPlan: { characters: z.array(characterChangeSchema).max(100).default([]) },
   criticalBranch: { choices: z.array(choiceSchema).max(100).default([]) },
   initialWorldState: {

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { allEntities, canReferenceEntity, chapterOrderKey, contentReferenceIds } from "./workflow.js";
 import type { Blueprint, EntityKind, OutlinePlan, ReferenceOwner, WorkflowEntity } from "./workflow.js";
 
-export const WORKFLOW_CONTEXT_GUIDANCE = "detail=full 表示完整创作字段，detail=summary 仅是带真实 ID 的历史摘录。摘要明确省略的内容不能被当作已知事实或完整审查依据；Story Bible 与当前目标保留全文。总体检查使用全部已审批且启用对象的创作全文，清单标示未采用范围；超出预算时须调整预算或内容后重新检查，不得凭摘要宣称通过。";
+export const WORKFLOW_CONTEXT_GUIDANCE = "detail=full 表示完整创作字段，detail=summary 仅是带真实 ID 的摘录。摘要明确省略的内容不能被当作已知事实或完整审查依据；Story Bible 与当前目标保留全文。narrativeContext 按卷序号、章序号给出当前创作位置和前置历史；knowledge=approved 的内容才是已确认规划，knowledge=unwritten/unconfirmed/needsReview/rejected 的位置不提供故事事实，不能推测其已发生事件、人物状态或伏笔。immediatePreviousChapter 始终指紧邻前章，不得跳过未确认章节伪造衔接。卷规划是本卷目标与边界，不代表卷内事件已经发生；结局是未来达成条件，不是当前已发生结果。relatedRuleIds 对应前置实体投影中的人物和结局规则；只允许正式引用可引用实体列表中的真实 ID，历史位置本身不扩张引用权限。总体检查使用全部已审批且启用对象的创作全文，清单标示未采用范围；超出预算时须调整预算或内容后重新检查，不得凭摘要宣称通过。";
 export const DEFAULT_WORKFLOW_INPUT_TOKEN_BUDGET = 128_000;
 export const MAX_WORKFLOW_PROMPT_BYTES = 2 * 1024 * 1024;
 const summaryTextLimit = 320;
@@ -15,12 +15,18 @@ const summaryFields: Record<EntityKind, string[]> = {
   character: ["basicProfile", "identity", "personality", "shortTermGoal", "longTermGoal", "values", "dynamicAttributes"],
   relationships: ["summary"],
   ending: ["endingType", "outcome", "routes", "prerequisites"],
-  volume: ["volumeNumber", "theme", "storyPhase", "conflict", "endingState"],
-  chapter: ["chapterNumber", "storyPhase", "summary", "startTime", "endCondition", "routes", "introducedForeshadowing", "resolvedForeshadowing"],
+  volume: ["volumeNumber", "theme", "storyPhase", "conflict", "characterIds", "endingIds", "foreshadowing", "endingState"],
+  chapter: ["chapterNumber", "storyPhase", "theme", "conflict", "summary", "startTime", "duration", "endCondition", "requiredBeats", "forbiddenEvents", "routes", "endingIds", "introducedForeshadowing", "resolvedForeshadowing", "retainedConditions"],
   chapterCharacterPlan: [],
   criticalBranch: ["background", "preconditions"],
   gameSystem: ["systemType", "reason", "gameplayValue"],
   initialWorldState: ["initialTime", "initialLocation", "accessibleLocations"],
+};
+// Persistent state, reference IDs and payoff obligations must survive earlier-history summarization.
+const exactSummaryFields: Partial<Record<EntityKind, Set<string>>> = {
+  character: new Set(["dynamicAttributes"]),
+  volume: new Set(["characterIds", "endingIds", "foreshadowing", "endingState"]),
+  chapter: new Set(["endCondition", "routes", "endingIds", "introducedForeshadowing", "resolvedForeshadowing", "retainedConditions"]),
 };
 
 function excerpt(value: string): { excerpt: string; omittedCharacters: number } {
@@ -45,9 +51,76 @@ function summaryEntityContext(row: WorkflowEntity) {
   return {
     id: row.id, kind: row.kind, parentId: row.parentId, name: row.name, detail: "summary" as const,
     summary: {
-      fields: Object.fromEntries(fields.map((key) => [key, key === "dynamicAttributes" ? structuredClone(row.content[key]) : summarize(row.content[key])])),
+      fields: Object.fromEntries(fields.map((key) => [key, exactSummaryFields[row.kind]?.has(key) ? structuredClone(row.content[key]) : summarize(row.content[key])])),
       omittedFields: Object.keys(row.content).filter((key) => !fields.includes(key)),
     },
+  };
+}
+
+function comparePosition(left: readonly number[], right: readonly number[]): number {
+  return left[0] - right[0] || left[1] - right[1];
+}
+
+/** Resolve narrative position independently of persisted array order or formal reference permissions. */
+function narrativeWindow(blueprint: Blueprint, owner: ReferenceOwner | undefined) {
+  if (!owner) return undefined;
+  const chapter = "kind" in owner && owner.kind === "chapter" ? owner
+    : blueprint.chapters.find((row) => row.id === owner.parentId);
+  const volume = "kind" in owner && owner.kind === "volume" ? owner
+    : blueprint.volumes.find((row) => row.id === chapter?.parentId);
+  const volumeNumber = volume?.content.volumeNumber;
+  if (!volume || typeof volumeNumber !== "number" || !Number.isInteger(volumeNumber) || volumeNumber < 1) return undefined;
+  const currentPosition = chapter ? chapterOrderKey(blueprint, chapter.id) : [volumeNumber, 0] as const;
+  if (!currentPosition) return undefined;
+  const previousVolumes = blueprint.volumes.filter((row) => typeof row.content.volumeNumber === "number" && row.content.volumeNumber < volumeNumber)
+    .sort((left, right) => Number(left.content.volumeNumber) - Number(right.content.volumeNumber) || left.id.localeCompare(right.id));
+  const previousChapters = blueprint.chapters.filter((row) => {
+    const position = chapterOrderKey(blueprint, row.id);
+    return position && comparePosition(position, currentPosition) < 0;
+  }).sort((left, right) => comparePosition(chapterOrderKey(blueprint, left.id)!, chapterOrderKey(blueprint, right.id)!) || left.id.localeCompare(right.id));
+  return { volume, chapter, currentPosition, previousVolumes, previousChapters };
+}
+
+function narrativeKnowledge(row: WorkflowEntity) {
+  if (row.status === "APPROVED") return "approved" as const;
+  if (row.status === "DRAFT") return "unwritten" as const;
+  if (row.status === "NEEDS_REVIEW") return "needsReview" as const;
+  if (row.status === "REJECTED") return "rejected" as const;
+  return "unconfirmed" as const;
+}
+
+function narrativeEntityContext(row: WorkflowEntity, full = false) {
+  const knowledge = narrativeKnowledge(row);
+  // Unapproved authoring slots expose only identity/position, never provisional story claims.
+  if (knowledge !== "approved") return {
+    id: row.id, kind: row.kind, parentId: row.parentId, name: row.name, detail: "unavailable" as const, knowledge,
+    ...(row.kind === "volume" ? { volumeNumber: row.content.volumeNumber } : { chapterNumber: row.content.chapterNumber }),
+  };
+  return { ...(full ? fullEntityContext(row) : summaryEntityContext(row)), knowledge };
+}
+
+/** A bounded continuity ledger supplements approved references without treating uncreated slots as facts. */
+export function narrativeAuthoringContext(blueprint: Blueprint, owner: ReferenceOwner | undefined) {
+  const window = narrativeWindow(blueprint, owner);
+  if (!window) return undefined;
+  const previousChapter = window.previousChapters.at(-1);
+  const relatedIds = new Set([
+    ...(owner && "kind" in owner ? contentReferenceIds(owner) : []),
+    ...[window.volume, ...window.previousVolumes, ...window.previousChapters].filter((row) => row.status === "APPROVED").flatMap(contentReferenceIds),
+  ]);
+  const relatedRuleIds = allEntities(blueprint).filter((row) => {
+    if (row.status !== "APPROVED" || !["character", "ending", "relationships"].includes(row.kind)) return false;
+    const membership = blueprint.workflowState.outlinePlans.find((plan) => plan.items.some((item) => item.id === row.id));
+    if (membership && !membership.items.some((item) => item.id === row.id && item.enabled)) return false;
+    return row.kind === "ending" || row.kind === "relationships" || relatedIds.has(row.id);
+  }).map((row) => row.id);
+  return {
+    position: { volumeId: window.volume.id, volumeNumber: window.currentPosition[0], ...(window.chapter ? { chapterId: window.chapter.id, chapterNumber: window.currentPosition[1] } : {}) },
+    ...(window.chapter ? { parentVolumePlan: narrativeEntityContext(window.volume, true) } : {}),
+    previousVolumes: window.previousVolumes.map((row) => narrativeEntityContext(row)),
+    previousChapters: window.previousChapters.filter((row) => row.id !== previousChapter?.id).map((row) => narrativeEntityContext(row)),
+    immediatePreviousChapter: previousChapter ? narrativeEntityContext(previousChapter, true) : null,
+    relatedRuleIds,
   };
 }
 
@@ -71,6 +144,11 @@ export function referenceContext(
 ) {
   if (mode === "review") return rows.map(fullEntityContext);
   if (owner) rows = rows.filter((row) => canReferenceEntity(blueprint, owner, row));
+  const narrative = narrativeAuthoringContext(blueprint, owner);
+  if (narrative && owner && "kind" in owner && ["volume", "chapter"].includes(owner.kind)) {
+    // A later volume is a future plan, never historical evidence for the current chapter.
+    rows = rows.filter((row) => row.kind !== "volume" || Number(row.content.volumeNumber) <= narrative.position.volumeNumber);
+  }
   const position = (row: WorkflowEntity): readonly [number, number] => row.kind === "volume"
     ? [Number(row.content.volumeNumber), 0]
     : chapterOrderKey(blueprint, row.kind === "chapter" ? row.id : row.parentId ?? "") ?? [Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER];
@@ -79,6 +157,7 @@ export function referenceContext(
     return a[0] - b[0] || a[1] - b[1] || left.id.localeCompare(right.id);
   };
   const fullIds = new Set(rows.filter((row) => row.kind === "storyBible").map((row) => row.id));
+  narrative?.relatedRuleIds.forEach((id) => fullIds.add(id));
   for (const row of rows) {
     const localChapterPlan = row.kind === "chapterCharacterPlan" && row.parentId === owner?.parentId;
     const relationshipCast = owner && !("items" in owner) && owner.kind === "relationships" && row.kind === "character";
