@@ -124,3 +124,19 @@ export const workflowVersions = sqliteTable(
     check("workflow_versions_blueprint_json", sql`json_valid(${table.blueprintJson})`),
   ],
 );
+
+/** Durable drafts; workflow_working remains the active draft and global CAS token. */
+export const workflowScripts = sqliteTable("workflow_scripts", {
+  id: text("id").primaryKey(),
+  title: text("title").notNull(),
+  currentStage: text("current_stage").notNull(),
+  blueprintJson: text("blueprint_json").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+}, (table) => [check("workflow_scripts_json", sql`json_valid(${table.blueprintJson})`)]);
+
+/** Additive immutable ownership avoids rewriting deployed snapshot data. */
+export const workflowVersionScripts = sqliteTable("workflow_version_scripts", {
+  version: integer("version").primaryKey().references(() => workflowVersions.version),
+  scriptId: text("script_id").notNull().references(() => workflowScripts.id),
+}, (table) => [index("workflow_version_scripts_script_version").on(table.scriptId, table.version)]);

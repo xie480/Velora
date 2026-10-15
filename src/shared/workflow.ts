@@ -206,7 +206,9 @@ export const workflowCommandSchema = z.discriminatedUnion("type", [
 ]);
 export type WorkflowCommand = z.infer<typeof workflowCommandSchema>;
 export interface VersionSummary { version: number; parentVersion: number | null; createdAt: string; description: string; userNote: string; finalized: boolean }
-export interface WorkflowResponse { blueprint: Blueprint; revision: number; versions: VersionSummary[] }
+export interface ScriptSummary { id: string; title: string; createdAt: string; updatedAt: string; versionCount: number; currentStage: StageId }
+export interface ScriptListResponse { scripts: ScriptSummary[]; activeScriptId: string }
+export interface WorkflowResponse { blueprint: Blueprint; revision: number; versions: VersionSummary[]; activeScriptId?: string }
 export interface VersionSnapshot extends VersionSummary { blueprint: Blueprint }
 export interface ImportPreview { valid: boolean; errors: string[]; warnings: string[]; summary: string[]; data?: Blueprint | StoryInput }
 

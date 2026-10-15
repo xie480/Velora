@@ -35,11 +35,15 @@ import {
   WorkflowError,
 } from "../../shared/workflowEngine.js";
 import {
+  assertActiveScript,
   assertWorkingRevision,
+  createWorkflowScript,
   createBlueprintVersion,
   getBlueprintVersion,
   getWorkflowResponse,
   getWorkingBlueprint,
+  listWorkflowScripts,
+  openWorkflowScript,
   restoreBlueprintVersion,
   saveWorkingBlueprint,
   WorkflowStoreError,
@@ -75,6 +79,8 @@ const versionInputSchema = z.object({
 }).strict();
 const restoreInputSchema = z.object({ revision: revisionSchema, confirmed: z.literal(true) }).strict();
 const cancelInputSchema = z.object({ revision: revisionSchema }).strict();
+const createScriptInputSchema = z.object({ revision: revisionSchema, title: z.string().trim().max(200).default("") }).strict();
+const openScriptInputSchema = z.object({ revision: revisionSchema }).strict();
 
 type GenerationRequester = typeof requestStructuredWorkflowOutput;
 
@@ -210,6 +216,23 @@ export function createWorkflowRoutes(requestOutput: GenerationRequester = reques
 
   routes.get("/", (context) => context.json(getWorkflowResponse()));
 
+  routes.get("/scripts", (context) => context.json(listWorkflowScripts()));
+
+  routes.post("/scripts", async (context) => {
+    const body = createScriptInputSchema.safeParse(await context.req.json().catch(() => null));
+    if (!body.success) return context.json({ error: "剧本名称不能超过 200 字，请提供有效工作副本版本。" }, 400);
+    if (running) return context.json({ error: "请先完成或取消当前生成，再新建剧本。", errorCode: "WORKFLOW_CONSTRAINT" }, 409);
+    return context.json(createWorkflowScript(body.data.revision, body.data.title || "未命名剧本"), 201);
+  });
+
+  routes.post("/scripts/:id/open", async (context) => {
+    const body = openScriptInputSchema.safeParse(await context.req.json().catch(() => null));
+    const scriptId = context.req.param("id");
+    if (!body.success || !targetIdSchema.safeParse(scriptId).success) return context.json({ error: "请选择有效剧本和工作副本版本。" }, 400);
+    if (running) return context.json({ error: "请先完成或取消当前生成，再切换剧本。", errorCode: "WORKFLOW_CONSTRAINT" }, 409);
+    return context.json(openWorkflowScript(body.data.revision, scriptId));
+  });
+
   routes.post("/commands", async (context) => {
     const body = commandInputSchema.safeParse(await context.req.json().catch(() => null));
     if (!body.success) return context.json({ error: "Workflow 操作参数无效，请检查字段和版本。" }, 400);
@@ -325,8 +348,9 @@ export function createWorkflowRoutes(requestOutput: GenerationRequester = reques
   });
 
   routes.get("/export", (context) => {
+    const current = assertActiveScript(context.req.query("scriptId"));
     context.header("Content-Disposition", "attachment; filename=game-blueprint.json");
-    return context.json(blueprintForExchange(getWorkingBlueprint().blueprint));
+    return context.json(blueprintForExchange(current.blueprint));
   });
 
   routes.post("/versions", async (context) => {
@@ -342,7 +366,7 @@ export function createWorkflowRoutes(requestOutput: GenerationRequester = reques
   routes.get("/versions/:version", (context) => {
     const version = Number(context.req.param("version"));
     if (!Number.isSafeInteger(version) || version < 1) return context.json({ error: "版本号无效。" }, 400);
-    return context.json(getBlueprintVersion(version));
+    return context.json(getBlueprintVersion(version, context.req.query("scriptId")));
   });
 
   routes.post("/versions/:version/restore", async (context) => {
