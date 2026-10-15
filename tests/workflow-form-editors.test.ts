@@ -161,3 +161,17 @@ test("text-list controls enforce the persisted item length and stop adding at ca
     }
   });
 });
+
+test("ending type keeps an unclassified draft visible and preserves an explicit selection", () => {
+  const field = entityFields.ending.find((candidate) => candidate.key === "endingType")!;
+  const render = (value: string) => renderToString(createElement(FormField, {
+    field, kind: "ending", value, disabled: false, candidates: [], scope: "ending-type-test",
+    onChange() { assert.fail("rendering must not choose an ending type"); },
+  }));
+  const draft = render("");
+  assert.match(draft, /<option value="" selected="">请选择结局类型<\/option>/);
+  assert.doesNotMatch(draft, /<option value="NORMAL" selected="">/);
+  const chosen = render("TRUE");
+  assert.match(chosen, /<option value="TRUE" selected="">/);
+  assert.doesNotMatch(chosen, /<option value="" selected="">/);
+});

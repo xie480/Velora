@@ -11,6 +11,7 @@ import { stageScenes, WorkflowScene } from "./WorkflowScene";
 import { FormField, ReferenceChoices, StructuredField } from "./WorkflowFieldEditors";
 import { friendlyFieldLabel } from "./workflowFields";
 import { RequirementEvidenceEditor, RequirementCoverageSummary } from "./RequirementEvidenceEditor";
+import { parseChapterCounts, WorkflowChapterStructure } from "./WorkflowChapterStructure";
 import { LatestRequest, nextWorkflowTab, useWorkflowAISettings, visibleWorkflowNotice } from "./workflowViewState";
 import type { ProviderProfile } from "../../shared/providers";
 import "./workflow.css";
@@ -20,10 +21,6 @@ const kindLabels: Record<EntityKind, string> = { storyBible: "Story Bible", char
 const saveLabels = { loading: "正在读取", saved: "已保存", dirty: "存在未保存修改", saving: "保存中", failed: "保存失败", conflict: "版本冲突 · 草稿已保留" };
 const CHAPTER_COUNTS_BUFFER = "chronicle.workflow.chapterCountsRaw.v1";
 function readCountsBuffer(): string | null { try { return localStorage.getItem(CHAPTER_COUNTS_BUFFER); } catch { return null; } }
-function parseChapterCounts(raw: string): number[] | null {
-  const counts = raw.split(/[,，\s]+/).filter(Boolean).map(Number);
-  return counts.length > 0 && counts.length <= 30 && counts.every((count) => Number.isInteger(count) && count >= 1 && count <= 100) && counts.reduce((sum, count) => sum + count, 0) <= 500 ? counts : null;
-}
 
 function Status({ status }: { status: string }) {
   const Icon = status === "APPROVED" || status === "CONFIRMED" ? CheckCircle2 : status === "NEEDS_REVIEW" || status === "REJECTED" ? CircleAlert : status === "DRAFT" || status === "NOT_STARTED" ? Circle : Clock3;
@@ -138,7 +135,7 @@ export function WorkflowWorkbench({ onOpenProviders, active = true }: { onOpenPr
   const inspectorRef = useRef<HTMLElement>(null);
   const importRequest = useRef(0);
   const hasFieldErrors = Object.keys(fieldErrors).length > 0;
-  const countsDirty = countsEdited.current && JSON.stringify(parseChapterCounts(countsRaw)) !== JSON.stringify(blueprint?.storyInput.volumeChapterCounts ?? []);
+  const countsDirty = countsEdited.current && (Boolean(countsRaw.trim() && !parseChapterCounts(countsRaw)) || JSON.stringify(parseChapterCounts(countsRaw) ?? []) !== JSON.stringify(blueprint?.storyInput.volumeChapterCounts ?? []));
   const currentStage = blueprint?.workflowState.currentStage ?? "story";
   const activeGeneration = blueprint?.workflowState.activeGeneration;
   const generationFailure = blueprint?.workflowState.generationFailure;
@@ -278,6 +275,12 @@ export function WorkflowWorkbench({ onOpenProviders, active = true }: { onOpenPr
     try { localStorage.setItem(CHAPTER_COUNTS_BUFFER, raw); }
     catch { setNotice({ kind: "error", text: "卷章结构草稿无法备份到浏览器，请应用结构后再离开。" }); }
   }
+  function resetChapterCounts() {
+    countsEdited.current = false;
+    setCountsRaw(blueprint?.storyInput.volumeChapterCounts.join(", ") ?? "");
+    try { localStorage.removeItem(CHAPTER_COUNTS_BUFFER); }
+    catch { setNotice({ kind: "error", text: "结构已恢复为已应用的内容，但浏览器中的结构草稿未能清除。" }); }
+  }
   async function applyChapterCounts() {
     const counts = parseChapterCounts(countsRaw);
     if (!counts) throw new Error("请填写有效的每卷章节数，且总章节数不超过 500。");
@@ -365,6 +368,11 @@ export function WorkflowWorkbench({ onOpenProviders, active = true }: { onOpenPr
     if (!selected) return;
     await act(() => controller.mutate("/fill", { targetId: selected.id, prompt: instructions, fields: selectedFields }), "AI 填充任务已提交；完成后请检查所选字段，未选内容保持原值。");
   }
+  async function fillCurrentForm() {
+    if (!selected || !fillFields.length) return;
+    const prompt = instructions.trim() || "请根据当前表单、已确认的上游设定和相关对象，补全当前表单的全部空白字段。保留已有内容，给出明确且一致的创作结论；确实不存在的文字内容填写‘无’，不得用‘尚未明确’‘待定’等表述占位。";
+    await act(() => controller.mutate("/fill", { targetId: selected.id, prompt, fields: fillFields.map((field) => field.key), mode: "fillMissing" }), "当前表单的 AI 补全任务已提交；已有内容已保留，完成后请检查空白字段的生成结果。");
+  }
   async function previewImport() {
     const requestId = ++importRequest.current;
     const kind = importKind;
@@ -449,9 +457,10 @@ export function WorkflowWorkbench({ onOpenProviders, active = true }: { onOpenPr
         <div className="workflow-inspector__section workflow-inspector__section--stage"><span className="eyebrow">THE NEXT ACT</span><h3>阶段确认</h3><p>{willAutoPlanCharacters ? "确认后会使用当前激活模型自动规划人物清单；结果仍需审核，不会生成详情。" : "所有必需项通过后，由你明确确认再进入下一阶段。"}</p>{currentStage === "story" && <p className="workflow-note">确认基础设定后，未编辑的空白人物清单会自动开始规划；已有内容或修改记录会保留，进入人物阶段后可显式重规划。</p>}<div className="workflow-actions"><button className="primary-button" type="button" disabled={readOnly || hasFieldErrors || stageStatus !== "READY_TO_CONFIRM"} onClick={() => void confirmCurrentStage()}>{currentStage === "review" ? "确认最终检查" : willAutoPlanCharacters ? "确认并开始人物规划" : "确认并进入下一阶段"}<ArrowRight size={14} aria-hidden="true" /></button><button className="quiet-button" type="button" disabled={readOnly} onClick={() => { setFinalize(false); setModal("createVersion"); }}><History size={14} aria-hidden="true" />Create Version</button><button className="primary-button" type="button" disabled={readOnly || !canFinalize(blueprint)} onClick={() => { setFinalize(true); setModal("createVersion"); }}><ShieldCheck size={14} aria-hidden="true" />Finalize Blueprint</button></div></div><div className="workflow-inspector__section"><button className="quiet-button" type="button" onClick={() => void act(async () => { const requestId = providerNavigationRequest.current.begin(); await controller.flush(); if (activeRef.current && providerNavigationRequest.current.isCurrent(requestId)) onOpenProviders(); })}><Settings2 size={14} aria-hidden="true" />模型与 API 设置</button><p>生成使用当前激活的本机模型预设，完成后不自动审批或扩展范围。</p></div></aside>
       <section ref={editorRef} className={`workflow-editor workflow-editor--${entity?.kind ?? (plan || selected?.virtual ? "outline" : currentStage)}`} aria-labelledby="workflow-object-title"><div className="workflow-editor__heading"><div className="workflow-editor__topline"><span className="eyebrow">{storyForm ? "YOUR FIRST WORDS / 创作意图" : plan || selected?.virtual ? "THE PLAN / 内容清单" : currentStage === "review" ? "THE FINAL READ / 整体审阅" : `${kindLabels[entity?.kind ?? "storyBible"]} / ${entity?.source === "USER" ? "用户来源" : "AI 提案"}`}</span><span className="workflow-folio">{String(Math.max(0, outlines.findIndex((row) => row.id === selected?.id)) + 1).padStart(2, "0")} <span aria-hidden="true">—</span> {String(outlines.length || 1).padStart(2, "0")}</span></div><h2 id="workflow-object-title" tabIndex={-1}>{storyForm ? "写下故事的第一个念头" : selected?.name ?? "展开你的卷与章节"}</h2><div className="workflow-editor__status"><Status status={entity?.status ?? plan?.status ?? (currentStage === "review" ? blueprint.workflowState.review.status : "DRAFT")} />{entity && <span className="workflow-source-note">{entity.userModified ? "作者已修改" : entity.source === "AI" ? "AI 来源" : "作者设定"} · 修订 {entity.revision}</span>}{storyForm && <span className="workflow-source-note">基础创作表单 · 手动书写或让 AI 协助</span>}</div><WorkflowScene blueprint={blueprint} entity={entity} stageId={currentStage} />{(entity?.reviewReasons.length || plan?.reviewReasons.length) ? <p className="workflow-note workflow-note--warning">需要重新审核：{(entity?.reviewReasons ?? plan?.reviewReasons ?? []).join("；")}</p> : null}</div>
         <div className="workflow-editor__body">
+          {fillFields.length > 0 && <div className="workflow-form-fill"><button className="quiet-button" type="button" disabled={readOnly || hasFieldErrors || Boolean(fillProblem)} onClick={() => void fillCurrentForm()}><Sparkles size={15} aria-hidden="true" />{activeGeneration?.targetId === selected?.id ? "AI 正在处理当前表单…" : "一键 AI 填充当前表单"}</button><small>仅补全当前表单的空白字段，保留已有内容；可直接使用，也可先在“AI 与审批”中填写补充要求。</small>{fillProblem && <p className="workflow-note">{fillProblem}</p>}</div>}
           {entity && approvalErrors.length > 0 && <details className="workflow-note workflow-note--warning" style={{ marginBottom: 18 }}><summary>当前仍有 {approvalErrors.length} 项字段 / 引用需要补全，审批以服务端校验为准</summary><ul>{approvalErrors.map((message, index) => <li key={index}>{message}</li>)}</ul></details>}
           {currentStage === "story" && <><div className="workflow-form-tabs" role="tablist" aria-label="基础设定表单切换" onKeyDown={handleStoryTabKey}><button type="button" role="tab" id="workflow-tab-story-input" aria-controls="workflow-panel-story-input" tabIndex={storyForm ? 0 : -1} aria-selected={storyForm} className={storyForm ? "workflow-form-tab workflow-form-tab--active" : "workflow-form-tab"} disabled={readOnly} onClick={() => select("story", "story-input")}>基础创作表单<span>你的创作意图</span></button><button type="button" role="tab" id="workflow-tab-story-bible" aria-controls="workflow-panel-story-bible" tabIndex={!storyForm && canAccessStoryBible ? 0 : -1} aria-selected={!storyForm && canAccessStoryBible} className={!storyForm && canAccessStoryBible ? "workflow-form-tab workflow-form-tab--active" : "workflow-form-tab"} disabled={readOnly || !canAccessStoryBible} title={!canAccessStoryBible ? (missingStoryInputFields.length ? "请先填写基础创作表单中的必填项" : "请先生成 Story Bible") : undefined} onClick={() => select("story", "story-bible")}>Story Bible<span>{storyBibleGenerating ? "正在生成…" : canAccessStoryBible ? "整体故事设定 · 需要审批" : missingStoryInputFields.length ? "补齐基础表单后生成" : "生成完成后开放"}</span></button></div>{!storyForm && <div role="tabpanel" id="workflow-panel-story-input" aria-labelledby="workflow-tab-story-input" hidden />}{storyForm && <div role="tabpanel" id="workflow-panel-story-bible" aria-labelledby="workflow-tab-story-bible" hidden />}{storyForm && <div role="tabpanel" id="workflow-panel-story-input" aria-labelledby="workflow-tab-story-input" tabIndex={0}><details className="workflow-note workflow-writing-note"><summary>从名称、类型和大纲开始</summary><p>其余设定可以慢慢展开；点击“AI 与审批”可让 AI 协助填写勾选字段。</p></details><div className="workflow-fields" style={{ marginTop: 20 }}>{storyInputFields.map((field) => <FormField key={field.key} field={field} kind="storyInput" scope="story-input" value={blueprint.storyInput[field.key]} disabled={draftReadOnly} candidates={[]} onChange={(value) => controller.setDraft("story-input", { type: "updateStoryInput", input: { ...blueprint.storyInput, [field.key]: value } })} />)}</div>{missingStoryInputFields.length > 0 && <p className="workflow-note workflow-note--warning">先补齐必填项再生成 Story Bible：{missingStoryInputFields.map((field) => field.label).join("、")}</p>}<div className="workflow-actions" style={{ marginTop: 16, alignItems: "flex-start" }}><button className="primary-button" type="button" disabled={readOnly || hasFieldErrors || missingStoryInputFields.length > 0} onClick={() => void generateStoryBible()}><Sparkles size={14} aria-hidden="true" />{storyBibleGenerating ? "正在生成 Story Bible…" : storyBibleGenerated ? (blueprint.storyBible.status === "NEEDS_REVIEW" ? "更新 Story Bible" : "重新生成 Story Bible") : "生成 Story Bible"}</button><small>系统会将基础表单及预设完整整理进 Story Bible。生成完成后自动打开审核；审核通过后，后续创作才会使用它。</small></div></div>}</>}
-          {currentStage === "chapters" && <fieldset className="workflow-fieldset"><legend>固定卷章结构</legend><label className="workflow-field"><span>每卷章节数（例如 10, 12, 8，共 3 卷）</span><input className="workflow-input" value={countsRaw} disabled={draftReadOnly} onChange={(event) => editCountsRaw(event.target.value)} placeholder="10, 12, 8" /><small>总卷数 = 数字数量；每卷 1–100 章，最多 30 卷，总计最多 500 章。</small></label><div className="workflow-actions" style={{ marginTop: 12 }}><button className="quiet-button" type="button" disabled={readOnly} onClick={() => { void act(applyChapterCounts, "固定卷章大纲已更新；已有内容保留，受影响对象需重新审核。"); }}><ListTree size={14} aria-hidden="true" />应用卷章结构</button><span className="workflow-status">当前 {blueprint.volumes.length} 卷 / {blueprint.chapters.length} 章</span></div></fieldset>}
+          {currentStage === "chapters" && <WorkflowChapterStructure raw={countsRaw} confirmedCounts={blueprint.storyInput.volumeChapterCounts} disabled={readOnly} onChange={editCountsRaw} onReset={resetChapterCounts} onApply={() => { void act(applyChapterCounts, "卷章大纲已更新；已有内容保留，受影响对象需重新审核。"); }} />}
           {plan && <>
             <p className="workflow-note">{plan.stageId === "characters" ? "预设人物必须保留；AI 可补充新人物，并自行取舍可选候选。清单确认后才逐项生成详情。" : "先确认准备生成什么，才创建详情。右侧可填写现有条目的选中列；调整数量请手动增删或先审核新增建议。"}</p>
             {plan.items.length === 0 && <div className="workflow-empty"><ListTree size={36} aria-hidden="true" /><strong>{plan.stageId === "characters" ? "人物清单还没有内容" : "清单还没有内容"}</strong><p>{plan.stageId === "characters" ? "首次确认基础设定会自动规划人物。若这份清单仍为空，可以在这里显式重新生成；预设人物会保留，AI 候选可以取舍。" : "先生成清单，检查准备创建的项目后再开始详情。"}</p><button className="primary-button" type="button" disabled={readOnly || Boolean(targetProblem)} onClick={() => void generate()}><Sparkles size={14} aria-hidden="true" />{plan.stageId === "characters" ? "AI 生成人物清单" : "AI 生成清单"}</button>{targetProblem && <p>{targetProblem}</p>}</div>}
