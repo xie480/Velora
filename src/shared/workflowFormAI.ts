@@ -6,6 +6,7 @@ import { z } from "zod";
 import {
   allEntities,
   allowedReferenceEntities,
+  branchPlanSchema,
   canReferenceEntity,
   contentReferenceIds,
   contentSchemas,
@@ -19,7 +20,7 @@ import {
 } from "./workflow.js";
 import type { Blueprint, FieldDefinition, OutlinePlan, StoryInput, WorkflowEntity, WorkflowProviderContext } from "./workflow.js";
 import { fullEntityContext, narrativeAuthoringContext, outlineContext, referenceContext, WORKFLOW_CONTEXT_GUIDANCE } from "./workflowContext.js";
-import { getStoryRequirements } from "./workflowQuality.js";
+import { branchPlanErrors, getStoryRequirements } from "./workflowQuality.js";
 import { DECISIVE_AUTHORING_GUIDANCE, ENDING_DESIGN_GUIDANCE, endingDesignContext, endingTypesForTarget, hasUncertainAuthoringValue } from "./workflowAuthoringAI.js";
 import {
   applyWorkflowCommand,
@@ -45,15 +46,52 @@ export function isEmptyFormValue(value: unknown): boolean {
 
 function isBlankEntityField(row: WorkflowEntity, field: string): boolean {
   if (field === "name") return isEmptyFormValue(row.name);
+  if (row.kind === "criticalBranch" && field === "triggerConditions" && row.content.triggerMode === "ALWAYS") return false;
   return isEmptyFormValue(row.content[field]);
 }
+
+/** A branch plan is one selectable field, but every authored cell remains independently protected. */
+function mergeMissingBranchPlan(existing: unknown, incoming: unknown, repair = false): unknown {
+  if (!isRecord(existing)) return incoming;
+  if (!isRecord(incoming)) return existing;
+  const needsValue = (value: unknown) => isEmptyFormValue(value) || (repair && hasUncertainAuthoringValue(value));
+  const merged = { ...incoming, ...existing };
+  for (const key of ["triggerMode", "triggerTiming"]) if (needsValue(existing[key])) merged[key] = incoming[key];
+  if (merged.triggerMode !== "ALWAYS" && needsValue(existing.triggerConditions)) merged.triggerConditions = incoming.triggerConditions;
+  const oldOptions = Array.isArray(existing.options) ? existing.options : [];
+  const newOptions = Array.isArray(incoming.options) ? incoming.options : [];
+  if (!oldOptions.length) merged.options = newOptions;
+  else {
+    const options = oldOptions.map((option) => {
+      if (!isRecord(option)) return option;
+      const match = newOptions.find((candidate) => isRecord(candidate) && candidate.id === option.id);
+      if (!isRecord(match)) return option;
+      return { ...match, ...option, ...Object.fromEntries(["label", "description"].filter((key) => needsValue(option[key])).map((key) => [key, match[key]])) };
+    });
+    // Existing alternatives keep their identity and order. Add only the alternatives needed by the minimum contract.
+    for (const option of newOptions) {
+      if (options.length >= 2) break;
+      if (isRecord(option) && !options.some((current) => isRecord(current) && current.id === option.id)) options.push(option);
+    }
+    merged.options = options;
+  }
+  return merged;
+}
+
+function needsBranchPlanFill(value: unknown): boolean {
+  const result = branchPlanSchema.safeParse(value);
+  if (!result.success || branchPlanErrors(result.data).length) return true;
+  return hasUncertainAuthoringValue({ ...result.data, ...(result.data.triggerMode === "ALWAYS" ? { triggerConditions: [] } : {}) });
+}
+
+const BRANCH_PLAN_FILL_GUIDANCE = "关键分支规划必须填写 branchPlan：options 至少两个具体可选行动，逐项保留已有 option id；triggerTiming 写明本章事件中的具体触发时机；triggerMode 只能为 ALWAYS（推进至时机必定出现选择）或 CONDITIONAL（满足条件才出现选择），不得用阶段必需 required 代替触发方式；CONDITIONAL 必须给出具体 triggerConditions，ALWAYS 没有生效条件时返回 []。只补空白时逐个保护已有触发方式、时机、条件和每个选项的文字及 ID，仅补空白单元格；既有选项少于两个时才补足选项。选项 description 可为空，不得为了填写分支规划而生成完整分支详情。";
 
 /** One-click fill protects every nonblank cell, including mixed filled/blank outline columns. */
 export function getMissingFormFillFields(blueprint: Blueprint, targetId: string, fields: string[]): string[] {
   const selected = selectedFields(blueprint, targetId, fields);
   if (targetId === STORY_INPUT_FILL_TARGET) return selected.filter((field) => isEmptyFormValue(blueprint.storyInput[field]));
   const plan = existingOutline(blueprint, targetId);
-  if (plan) return selected.filter((field) => plan.items.some((item) => isEmptyFormValue(item[field as keyof typeof item])));
+  if (plan) return selected.filter((field) => plan.items.some((item) => field === "branchPlan" ? needsBranchPlanFill(item.branchPlan) : isEmptyFormValue(item[field as keyof typeof item])));
   const row = existingEntity(blueprint, targetId);
   return selected.filter((field) => isBlankEntityField(row, field));
 }
@@ -87,14 +125,24 @@ export function findEmptyFormFillFields(
     const outputItems = Array.isArray(root.items) ? root.items.filter(isRecord) : [];
     return plan.items.flatMap((item) => {
       const outputItem = outputItems.find((candidate) => candidate.id === item.id);
-      return fields.filter((field) => (!preserveExisting || isEmptyFormValue(item[field as keyof typeof item])) && needsFormFillRepair(outputItem?.[field], definitions.get(field)))
+      return fields.filter((field) => field === "branchPlan"
+        ? needsBranchPlanFill(preserveExisting ? mergeMissingBranchPlan(item.branchPlan, outputItem?.[field]) : outputItem?.[field])
+        : (!preserveExisting || isEmptyFormValue(item[field as keyof typeof item])) && needsFormFillRepair(outputItem?.[field], definitions.get(field)))
         .map((field) => ({ field, label: definitions.get(field)?.label ?? field, itemId: item.id }));
     });
   }
 
   const content = isRecord(root.content) ? root.content : {};
   const row = existingEntity(blueprint, targetId);
-  return fields.filter((field) => (!preserveExisting || isBlankEntityField(row, field)) && needsFormFillRepair(field === "name" ? root.name : content[field], definitions.get(field)))
+  return fields.filter((field) => {
+    if (preserveExisting && !isBlankEntityField(row, field)) return false;
+    if (row.kind === "criticalBranch" && field === "triggerConditions") {
+      const mode = content.triggerMode ?? row.content.triggerMode;
+      if (mode === "ALWAYS") return false;
+      if (mode === "CONDITIONAL" && isEmptyFormValue(content[field])) return true;
+    }
+    return needsFormFillRepair(field === "name" ? root.name : content[field], definitions.get(field));
+  })
     .map((field) => ({ field, label: definitions.get(field)?.label ?? field }));
 }
 
@@ -138,7 +186,7 @@ export function mergeFormFillRepairOutput(
       if (!itemId) continue;
       const firstItem = firstItems.find((item) => isRecord(item) && item.id === itemId);
       const repairItem = repairItems.find((item) => item.id === itemId);
-      if (isRecord(firstItem)) firstItem[field] = repairItem?.[field];
+      if (isRecord(firstItem)) firstItem[field] = field === "branchPlan" ? mergeMissingBranchPlan(firstItem[field], repairItem?.[field], true) : repairItem?.[field];
       else if (repairItem) firstItems.push(structuredClone(repairItem));
     }
     return first;
@@ -183,6 +231,7 @@ export function getFormFillFields(blueprint: Blueprint, targetId: string): Field
     { key: "relatedIds", label: "关联前置对象", type: "referenceList", required: false },
     { key: "required", label: "是否必需", type: "json", required: false },
     { key: "enabled", label: "是否启用", type: "json", required: false },
+    ...(plan.stageId === "branches" ? [{ key: "branchPlan", label: "具体选项 / 触发方式 / 时机 / 条件", type: "json" as const, required: true }] : []),
   ] : [];
   const row = existingEntity(blueprint, targetId);
   return [
@@ -262,14 +311,14 @@ export function getFormFillTarget(
   if (plan) {
     const ids = plan.items.map((item) => item.id);
     const itemShape: Record<string, z.ZodType> = { id: z.enum(ids as [string, ...string[]]) };
-    for (const field of selected) itemShape[field] = outlineItemSchema.shape[field as "name" | "purpose" | "relatedIds" | "required" | "enabled"];
+    for (const field of selected) itemShape[field] = field === "branchPlan" ? branchPlanSchema : outlineItemSchema.shape[field as "name" | "purpose" | "relatedIds" | "required" | "enabled"];
     const schema = z.object({ items: z.array(z.object(itemShape).strict()).length(ids.length) }).strict().superRefine((value, context) => {
       if (new Set(value.items.map((item) => item.id)).size !== ids.length) context.addIssue({ code: "custom", message: "必须为每个已有清单条目返回且仅返回一次，不得增删条目" });
     });
     return {
       schema,
       context: { plan: outlineContext(plan), selectedFields: selected, referenceEntities: referenceContext(blueprint, plan, adoptedReferences(blueprint, plan)), ...(plan.stageId === "endings" ? { endingDesign: endingDesignContext(blueprint) } : {}), contextPolicy: WORKFLOW_CONTEXT_GUIDANCE },
-      prompt: `${DECISIVE_AUTHORING_GUIDANCE} ${plan.stageId === "endings" ? ENDING_DESIGN_GUIDANCE : ""} 只填写 ${plan.name} 中已有条目的选中列。返回 items，每项保留当前条目 id 且只返回所选列；每个已有条目恰好出现一次，不能增删、替换 ID、类型、来源或审批状态。名称指条目名称，不改变清单标题。不得使用后续阶段或未采用草稿的正式引用。用户审核后才会采用清单，不生成详情。`,
+      prompt: `${DECISIVE_AUTHORING_GUIDANCE} ${plan.stageId === "endings" ? ENDING_DESIGN_GUIDANCE : ""} ${plan.stageId === "branches" ? BRANCH_PLAN_FILL_GUIDANCE : ""} 只填写 ${plan.name} 中已有条目的选中列。返回 items，每项保留当前条目 id 且只返回所选列；每个已有条目恰好出现一次，不能增删、替换 ID、类型、来源或审批状态。名称指条目名称，不改变清单标题。不得使用后续阶段或未采用草稿的正式引用。用户审核后才会采用清单，不生成详情。`,
     };
   }
 
@@ -299,7 +348,7 @@ export function getFormFillTarget(
   return {
     schema,
     context,
-    prompt: `${DECISIVE_AUTHORING_GUIDANCE} ${row.kind === "ending" ? ENDING_DESIGN_GUIDANCE : ""} 只辅助填写 ${row.name} (${row.kind}) 的选中字段。name 只有选中时才返回；其余字段放在 content 的局部 patch。所有选中字段必须返回，禁止返回未选字段、ID、状态、类型、父级、固定卷章序号或新增建议。保留既有事实，只使用上下文中允许的实体 ID，禁止后续阶段倒写前置设定。不要自动审批。`,
+    prompt: `${DECISIVE_AUTHORING_GUIDANCE} ${row.kind === "ending" ? ENDING_DESIGN_GUIDANCE : ""} ${row.kind === "criticalBranch" ? "分支触发遵循已确认规划：triggerMode 为 ALWAYS（到达指定时机必定出现）或 CONDITIONAL（达到指定时机且满足 triggerConditions 才出现）；triggerTiming 是具体剧情时机。CONDITIONAL 的触发条件必须具体且非空；ALWAYS 的空条件列表 [] 是有效结论，保留的旧条件不生效。choices 保留规划选项的 ID 和文字，并展开实际效果。" : ""} 只辅助填写 ${row.name} (${row.kind}) 的选中字段。name 只有选中时才返回；其余字段放在 content 的局部 patch。所有选中字段必须返回，禁止返回未选字段、ID、状态、类型、父级、固定卷章序号或新增建议。保留既有事实，只使用上下文中允许的实体 ID，禁止后续阶段倒写前置设定。不要自动审批。`,
   };
 }
 
@@ -352,7 +401,7 @@ export function completeFormFill(
     const allowedIds = new Set(adoptedReferences(restored, plan).map((row) => row.id));
     const items = plan.items.map((item) => {
       const incoming = itemPatches.get(item.id)!;
-      const changes = preserveExisting ? { ...incoming, ...Object.fromEntries(fields.filter((field) => !isEmptyFormValue(item[field as keyof typeof item])).map((field) => [field, item[field as keyof typeof item]])) } : incoming;
+      const changes = preserveExisting ? { ...incoming, ...Object.fromEntries(fields.filter((field) => !isEmptyFormValue(item[field as keyof typeof item])).map((field) => [field, item[field as keyof typeof item]])), ...(fields.includes("branchPlan") ? { branchPlan: mergeMissingBranchPlan(item.branchPlan, incoming.branchPlan) } : {}) } : incoming;
       if (fields.includes("relatedIds") && (changes.relatedIds as string[]).some((id) => !allowedIds.has(id))) throw new WorkflowError("AI 填充清单引用了未确认或超出当前创作方向的对象。");
       return { ...item, ...Object.fromEntries(fields.map((field) => [field, changes[field]])) };
     });
