@@ -17,7 +17,7 @@ import {
   storyInputFields,
   storyInputSchema,
 } from "./workflow.js";
-import type { Blueprint, FieldDefinition, OutlinePlan, StoryInput, WorkflowEntity } from "./workflow.js";
+import type { Blueprint, FieldDefinition, OutlinePlan, StoryInput, WorkflowEntity, WorkflowProviderContext } from "./workflow.js";
 import { fullEntityContext, outlineContext, referenceContext, WORKFLOW_CONTEXT_GUIDANCE } from "./workflowContext.js";
 import { getStoryRequirements } from "./workflowQuality.js";
 import {
@@ -173,19 +173,20 @@ export function getFormFillTarget(
 }
 
 /** Begin a cancellable fill without treating an incomplete draft as an approved generation prerequisite. */
-export function beginFormFill(blueprint: Blueprint, targetId: string, token: string, fields: string[]): Blueprint {
+export function beginFormFill(blueprint: Blueprint, targetId: string, token: string, fields: string[], providerContext: WorkflowProviderContext | null = null): Blueprint {
   selectedFields(blueprint, targetId, fields);
   assertCanFormFill(blueprint, targetId);
   const next = structuredClone(blueprint);
   const plan = existingOutline(next, targetId);
   const row = targetId === STORY_INPUT_FILL_TARGET ? next.storyBible : plan ?? existingEntity(next, targetId);
   next.workflowState.activeGeneration = {
-    token, targetId, previousStatus: row.status, startedAt: new Date().toISOString(),
+    token, targetId, previousStatus: row.status, startedAt: new Date().toISOString(), providerContext,
   };
   if (targetId !== STORY_INPUT_FILL_TARGET) row.status = "GENERATING";
   next.workflowState.currentStage = targetId === STORY_INPUT_FILL_TARGET ? "story" : plan ? plan.stageId : entityStage((row as WorkflowEntity).kind);
   next.workflowState.selectedObjectId = targetId;
   next.workflowState.generationError = null;
+  next.workflowState.generationFailure = null;
   next.metadata.updatedAt = new Date().toISOString();
   return next;
 }
@@ -205,6 +206,7 @@ export function completeFormFill(
   const restored = structuredClone(blueprint);
   restored.workflowState.activeGeneration = null;
   restored.workflowState.generationError = null;
+  restored.workflowState.generationFailure = null;
   if (targetId === STORY_INPUT_FILL_TARGET) {
     const input = storyInputSchema.parse({ ...restored.storyInput, ...patch }) as StoryInput;
     return applyWorkflowCommand(restored, { type: "updateStoryInput", input });

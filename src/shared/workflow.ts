@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { requirementEvidenceErrors, requirementEvidenceListSchema } from "./workflowQuality.js";
 
-export const BLUEPRINT_SCHEMA_VERSION = 2;
+export const BLUEPRINT_SCHEMA_VERSION = 3;
 export const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
 export const approvalStatuses = ["DRAFT", "GENERATING", "PENDING_REVIEW", "APPROVED", "NEEDS_REVIEW", "REJECTED"] as const;
 export const stageStatuses = ["NOT_STARTED", "PLANNING", "OUTLINE_REVIEW", "IN_PROGRESS", "READY_TO_CONFIRM", "CONFIRMED", "NEEDS_REVIEW"] as const;
@@ -148,12 +148,20 @@ export type AdditionSuggestion = z.infer<typeof additionSuggestionSchema>;
 export const reviewIssueSchema = z.object({ id: idSchema, severity: z.enum(["ERROR", "WARNING", "SUGGESTION"]), category: z.enum(["Story", "Characters", "Ending", "Branch", "Foreshadowing", "Chapter", "System", "Workflow"]), message: prose.min(1), entityIds: idList, suggestion: prose }).strict();
 export type ReviewIssue = z.infer<typeof reviewIssueSchema>;
 const reviewSchema = z.object({ status: z.enum(approvalStatuses), basedOnContentRevision: z.number().int().min(0).nullable(), issues: z.array(reviewIssueSchema).max(1000), reviewedAt: z.string().nullable() }).strict();
-const generationSchema = z.object({ token: idSchema, targetId: idSchema, startedAt: z.string(), previousStatus: z.enum(approvalStatuses) }).strict();
+export const workflowProviderContextSchema = z.object({
+  profileId: idSchema,
+  providerType: z.enum(["openai_compatible", "chatgpt_plan"]),
+  profileName: shortText,
+  model: shortText,
+}).strict();
+export type WorkflowProviderContext = z.infer<typeof workflowProviderContextSchema>;
+const generationSchema = z.object({ token: idSchema, targetId: idSchema, startedAt: z.string(), previousStatus: z.enum(approvalStatuses), providerContext: workflowProviderContextSchema.nullable().default(null) }).strict();
+const generationFailureSchema = z.object({ occurredAt: z.string().datetime(), providerContext: workflowProviderContextSchema.nullable() }).strict();
 export const blueprintSchema = z.object({
   schemaVersion: z.literal(BLUEPRINT_SCHEMA_VERSION), blueprintVersion: z.number().int().min(0),
   metadata: z.object({ id: idSchema, title: shortText, createdAt: z.string(), updatedAt: z.string(), parentVersion: z.number().int().min(1).nullable(), description: prose, userNote: prose }).strict(),
   storyInput: storyInputSchema,
-  workflowState: z.object({ currentStage: z.enum(stageIds), selectedObjectId: idSchema.nullable(), contentRevision: z.number().int().min(0), stageConfirmations: z.object(Object.fromEntries(stageIds.map((id) => [id, z.boolean()])) as Record<StageId, z.ZodBoolean>).strict(), outlinePlans: z.array(outlinePlanSchema).max(503), additionSuggestions: z.array(additionSuggestionSchema).max(1000).default([]), review: reviewSchema, activeGeneration: generationSchema.nullable(), generationError: prose.nullable().default(null) }).strict(),
+  workflowState: z.object({ currentStage: z.enum(stageIds), selectedObjectId: idSchema.nullable(), contentRevision: z.number().int().min(0), stageConfirmations: z.object(Object.fromEntries(stageIds.map((id) => [id, z.boolean()])) as Record<StageId, z.ZodBoolean>).strict(), outlinePlans: z.array(outlinePlanSchema).max(503), additionSuggestions: z.array(additionSuggestionSchema).max(1000).default([]), review: reviewSchema, activeGeneration: generationSchema.nullable(), generationError: prose.nullable().default(null), generationFailure: generationFailureSchema.nullable().default(null) }).strict(),
   storyBible: entitySchema, characters: z.array(entitySchema).max(entityCollectionLimits.characters), relationships: entitySchema.nullable(), endings: z.array(entitySchema).max(entityCollectionLimits.endings), volumes: z.array(entitySchema).max(entityCollectionLimits.volumes), chapters: z.array(entitySchema).max(entityCollectionLimits.chapters), chapterCharacterPlans: z.array(entitySchema).max(entityCollectionLimits.chapterCharacterPlans), criticalBranches: z.array(entitySchema).max(entityCollectionLimits.criticalBranches), gameSystems: z.array(entitySchema).max(entityCollectionLimits.gameSystems), initialWorldState: entitySchema.nullable(),
 }).strict();
 export type Blueprint = z.infer<typeof blueprintSchema>;
@@ -170,6 +178,7 @@ export const workflowCommandSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("rejectEntity"), entityId: idSchema, reason: prose.min(1) }).strict(),
   z.object({ type: z.literal("confirmStage"), stageId: z.enum(stageIds) }).strict(),
   z.object({ type: z.literal("approveReview") }).strict(),
+  z.object({ type: z.literal("dismissGenerationError") }).strict(),
 ]);
 export type WorkflowCommand = z.infer<typeof workflowCommandSchema>;
 export interface VersionSummary { version: number; parentVersion: number | null; createdAt: string; description: string; userNote: string; finalized: boolean }
@@ -179,12 +188,27 @@ export interface ImportPreview { valid: boolean; errors: string[]; warnings: str
 
 const legacyOutlineItemSchema = outlineItemSchema.extend({ purpose: prose, volumeNumbers: z.array(z.number().int().min(1).max(30)).max(30).default([]) });
 const legacyOutlinePlanSchema = outlinePlanSchema.extend({ items: z.array(legacyOutlineItemSchema).max(100) });
-const legacyBlueprintSchema = blueprintSchema.extend({ schemaVersion: z.literal(1), workflowState: blueprintSchema.shape.workflowState.extend({ outlinePlans: z.array(legacyOutlinePlanSchema).max(503), additionSuggestions: z.array(additionSuggestionSchema.extend({ item: legacyOutlineItemSchema })).max(1000).default([]) }) });
+const schemaV2GenerationSchema = z.object({ token: idSchema, targetId: idSchema, startedAt: z.string(), previousStatus: z.enum(approvalStatuses) }).strict();
+const schemaV2WorkflowStateSchema = blueprintSchema.shape.workflowState.omit({ generationFailure: true }).extend({ activeGeneration: schemaV2GenerationSchema.nullable() });
+const schemaV2BlueprintSchema = blueprintSchema.extend({ schemaVersion: z.literal(2), workflowState: schemaV2WorkflowStateSchema });
+const legacyBlueprintSchema = schemaV2BlueprintSchema.extend({ schemaVersion: z.literal(1), workflowState: schemaV2WorkflowStateSchema.extend({ outlinePlans: z.array(legacyOutlinePlanSchema).max(503), additionSuggestions: z.array(additionSuggestionSchema.extend({ item: legacyOutlineItemSchema })).max(1000).default([]) }) });
 /** Read old documents as a migrated projection. Callers retain immutable original snapshot bytes. */
 export function migrateBlueprint(data: unknown): unknown {
   const version = data && typeof data === "object" ? (data as { schemaVersion?: unknown }).schemaVersion : null;
   if (version === BLUEPRINT_SCHEMA_VERSION) return normalizeCurrentBlueprint(blueprintSchema.parse(data));
-  if (version !== 1) throw new Error(`不支持此 Schema Version，当前支持 ${BLUEPRINT_SCHEMA_VERSION}，并可迁移旧版 1`);
+  if (version === 2) {
+    const legacy = schemaV2BlueprintSchema.parse(data);
+    return normalizeCurrentBlueprint(blueprintSchema.parse({
+      ...legacy,
+      schemaVersion: BLUEPRINT_SCHEMA_VERSION,
+      workflowState: {
+        ...legacy.workflowState,
+        activeGeneration: legacy.workflowState.activeGeneration ? { ...legacy.workflowState.activeGeneration, providerContext: null } : null,
+        generationFailure: null,
+      },
+    }));
+  }
+  if (version !== 1) throw new Error(`不支持此 Schema Version，当前支持 ${BLUEPRINT_SCHEMA_VERSION}，并可迁移旧版 1、2`);
   const legacy = legacyBlueprintSchema.parse(data);
   const changedItemIds = new Set<string>();
   const changedPlanIds = new Set<string>();
@@ -196,7 +220,7 @@ export function migrateBlueprint(data: unknown): unknown {
     }
     return next;
   };
-  const blueprint = blueprintSchema.parse({ ...legacy, schemaVersion: BLUEPRINT_SCHEMA_VERSION, workflowState: { ...legacy.workflowState, outlinePlans: legacy.workflowState.outlinePlans.map((plan) => ({ ...plan, items: plan.items.map((item) => convertItem(item, plan.id)) })), additionSuggestions: legacy.workflowState.additionSuggestions.map((suggestion) => ({ ...suggestion, item: convertItem(suggestion.item, suggestion.outlineId) })) } });
+  const blueprint = blueprintSchema.parse({ ...legacy, schemaVersion: BLUEPRINT_SCHEMA_VERSION, workflowState: { ...legacy.workflowState, activeGeneration: legacy.workflowState.activeGeneration ? { ...legacy.workflowState.activeGeneration, providerContext: null } : null, outlinePlans: legacy.workflowState.outlinePlans.map((plan) => ({ ...plan, items: plan.items.map((item) => convertItem(item, plan.id)) })), additionSuggestions: legacy.workflowState.additionSuggestions.map((suggestion) => ({ ...suggestion, item: convertItem(suggestion.item, suggestion.outlineId) })) } });
   fillMissingStoryBibleIntent(blueprint);
   const active = blueprint.workflowState.activeGeneration;
   if (active) {
@@ -315,7 +339,7 @@ export function previewImport(kind: "story" | "blueprint", raw: unknown): Import
       if (new TextEncoder().encode(raw).byteLength > MAX_IMPORT_BYTES) throw new Error("JSON 文件超过 5 MiB");
       data = JSON.parse(raw);
     }
-    const migrated = kind === "blueprint" && data && typeof data === "object" && (data as { schemaVersion?: unknown }).schemaVersion === 1;
+    const sourceVersion = kind === "blueprint" && data && typeof data === "object" ? (data as { schemaVersion?: unknown }).schemaVersion : null;
     if (kind === "blueprint") data = migrateBlueprint(data);
     const schema = kind === "story" ? storyInputSchema : blueprintSchema;
     const unknown = unknownFields(schema, data);
@@ -329,7 +353,12 @@ export function previewImport(kind: "story" | "blueprint", raw: unknown): Import
     }
     const blueprint = result.data as Blueprint;
     const errors = validateBlueprintStructure(blueprint);
-    return { valid: errors.length === 0, errors, warnings: [...(migrated ? ["Schema v1 已迁移到 v2；旧出场卷号保留为文字意向，违反前置方向的关联被移除，受影响内容需重新审核"] : []), ...(blueprint.workflowState.activeGeneration ? ["导入后将恢复未完成生成状态，不重放 AI 请求"] : [])], summary: [`项目：${blueprint.metadata.title}`, `Schema v${blueprint.schemaVersion} / Blueprint v${blueprint.blueprintVersion}`, `人物 ${blueprint.characters.length} · 结局 ${blueprint.endings.length} · 章节 ${blueprint.chapters.length} · 分支 ${blueprint.criticalBranches.length}`, `阶段：${stages.find((stage) => stage.id === blueprint.workflowState.currentStage)?.name}`], ...(errors.length ? {} : { data: blueprint }) };
+    const migrationWarnings = sourceVersion === 1
+      ? ["Schema v1 已迁移到 v3；旧出场卷号保留为文字意向，违反前置方向的关联被移除，受影响内容需重新审核"]
+      : sourceVersion === 2
+        ? ["Schema v2 已迁移到 v3；历史失败没有发生时间和模型配置快照"]
+        : [];
+    return { valid: errors.length === 0, errors, warnings: [...migrationWarnings, ...(blueprint.workflowState.activeGeneration ? ["导入后将恢复未完成生成状态，不重放 AI 请求"] : [])], summary: [`项目：${blueprint.metadata.title}`, `Schema v${blueprint.schemaVersion} / Blueprint v${blueprint.blueprintVersion}`, `人物 ${blueprint.characters.length} · 结局 ${blueprint.endings.length} · 章节 ${blueprint.chapters.length} · 分支 ${blueprint.criticalBranches.length}`, `阶段：${stages.find((stage) => stage.id === blueprint.workflowState.currentStage)?.name}`], ...(errors.length ? {} : { data: blueprint }) };
   } catch (error) {
     return { valid: false, errors: [error instanceof Error ? error.message : "JSON 无效"], warnings: [], summary: [] };
   }

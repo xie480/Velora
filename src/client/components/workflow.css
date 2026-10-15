@@ -106,6 +106,11 @@
 .workflow-notice > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .workflow-notice--error { border-color: rgba(255, 119, 133, .25); color: var(--danger); background: rgba(255, 119, 133, .045); }
 .workflow-notice button { flex: 0 0 auto; }
+.workflow-failure-notice__copy { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 3px; }
+.workflow-failure-notice__copy > strong { font-weight: 600; }
+.workflow-failure-notice__copy > small { color: var(--text-muted); font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
+.workflow-failure-notice__copy code { white-space: normal; overflow-wrap: anywhere; }
+.workflow-failure-notice__dismiss { align-self: flex-start; min-height: 32px; padding: 6px; }
 .workflow-empty { display: flex; min-height: 240px; align-items: center; justify-content: center; flex-direction: column; gap: 14px; padding: 30px 22px; text-align: center; }
 .workflow-empty > svg { color: var(--accent-violet); }
 .workflow-empty strong { font-size: 16px; }
@@ -530,6 +535,7 @@
   .workflow-task .quiet-button { width:100%; justify-content:center; }
   .workflow-notice { flex-wrap:wrap; padding:13px; }
   .workflow-notice>span { flex-basis:calc(100% - 40px); }
+  .workflow-failure-notice__copy { flex-basis:calc(100% - 40px); }
   .workflow-suggestion-list { grid-template-columns:minmax(0,1fr); padding:0 15px 15px; }
   .workflow-page--focus .workflow-header { margin-bottom:16px; }
   .workflow-page--focus .workflow-editor__body,.workflow-page--focus .workflow-editor__heading { padding-inline:20px; }

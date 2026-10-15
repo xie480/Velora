@@ -432,14 +432,16 @@ test("前置 AI 上下文隔离后置实体、卷章结构和清单，后置 Add
 
 test("Schema v1 迁移保留旧出场意向与正文，修正关联方向并使受影响内容复审", () => {
   const bp = completedContent();
-  const legacy = { ...structuredClone(bp), schemaVersion: 1, workflowState: { ...structuredClone(bp.workflowState), outlinePlans: bp.workflowState.outlinePlans.map((plan) => ({ ...structuredClone(plan), items: plan.items.map((item) => ({ ...structuredClone(item), volumeNumbers: plan.stageId === "characters" ? [1] : [] })) })) } };
+  const legacyWorkflowState = structuredClone(bp.workflowState);
+  Reflect.deleteProperty(legacyWorkflowState, "generationFailure");
+  const legacy = { ...structuredClone(bp), schemaVersion: 1, workflowState: { ...legacyWorkflowState, outlinePlans: bp.workflowState.outlinePlans.map((plan) => ({ ...structuredClone(plan), items: plan.items.map((item) => ({ ...structuredClone(item), volumeNumbers: plan.stageId === "characters" ? [1] : [] })) })) } };
   const characterOutline = legacy.workflowState.outlinePlans.find((plan) => plan.stageId === "characters")!;
   characterOutline.items[0].relatedIds = [bp.endings[0].id];
   legacy.characters[0].dependencies.push(bp.gameSystems[0].id);
   const originalBytes = JSON.stringify(legacy);
   const migrated = migrateBlueprint(legacy) as Blueprint;
   assert.equal(JSON.stringify(legacy), originalBytes);
-  assert.equal(migrated.schemaVersion, 2);
+  assert.equal(migrated.schemaVersion, 3);
   const nextOutline = migrated.workflowState.outlinePlans.find((plan) => plan.stageId === "characters")!;
   assert.equal(Object.hasOwn(nextOutline.items[0], "volumeNumbers"), false);
   assert.ok(nextOutline.items[0].purpose.includes("旧版出场意向"));
@@ -458,7 +460,7 @@ test("Schema v1 迁移保留旧出场意向与正文，修正关联方向并使�
   assert.ok(preview.warnings.some((warning) => warning.includes("Schema v1")));
 });
 
-test("Schema v2 拒绝前向依赖及已经退役的出场卷号，不执行静默转换", () => {
+test("当前 Schema 拒绝前向依赖及已经退役的出场卷号，不执行静默转换", () => {
   const bp = base();
   const invalid = structuredClone(bp); invalid.storyBible.dependencies = [invalid.chapters[0].id];
   assert.equal(previewImport("blueprint", invalid).valid, false);

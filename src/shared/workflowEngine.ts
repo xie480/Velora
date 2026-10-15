@@ -8,7 +8,7 @@ import {
 import { fullEntityContext, outlineContext, referenceContext, WORKFLOW_CONTEXT_GUIDANCE } from "./workflowContext.js";
 import type {
   Blueprint, Content, EntityKind, OutlineItem, OutlinePlan, ReviewIssue,
-  StageId, StageStatus, WorkflowCommand, WorkflowEntity,
+  StageId, StageStatus, WorkflowCommand, WorkflowEntity, WorkflowProviderContext,
 } from "./workflow.js";
 
 export class WorkflowError extends Error { constructor(message: string) { super(message); this.name = "WorkflowError"; } }
@@ -250,6 +250,12 @@ export function applyWorkflowCommand(input: Blueprint, commandInput: WorkflowCom
     }
     blueprint.workflowState.currentStage = command.stageId; blueprint.workflowState.selectedObjectId = command.objectId; return blueprint;
   }
+  if (command.type === "dismissGenerationError") {
+    blueprint.workflowState.generationError = null;
+    blueprint.workflowState.generationFailure = null;
+    blueprint.metadata.updatedAt = now();
+    return blueprint;
+  }
   requireEditable(blueprint);
   if (command.type === "updateStoryInput") {
     const changedCounts = JSON.stringify(blueprint.storyInput.volumeChapterCounts) !== JSON.stringify(command.input.volumeChapterCounts);
@@ -356,13 +362,14 @@ export function assertCanGenerate(blueprint: Blueprint, targetId: string): void 
     if (missing.length) throw new WorkflowError(`请填写基础输入：${missing.map((field) => field.label).join("、")}`);
   }
 }
-export function beginGeneration(input: Blueprint, targetId: string, token: string): Blueprint {
+export function beginGeneration(input: Blueprint, targetId: string, token: string, providerContext: WorkflowProviderContext | null = null): Blueprint {
   assertCanGenerate(input, targetId);
   const blueprint = copy(input);
   const plan = blueprint.workflowState.outlinePlans.find((row) => row.id === targetId);
   const row = targetId === "blueprint-review" ? blueprint.workflowState.review : plan ?? findEntity(blueprint, targetId);
-  blueprint.workflowState.activeGeneration = { token, targetId, startedAt: now(), previousStatus: row.status };
+  blueprint.workflowState.activeGeneration = { token, targetId, startedAt: now(), previousStatus: row.status, providerContext };
   blueprint.workflowState.generationError = null;
+  blueprint.workflowState.generationFailure = null;
   row.status = "GENERATING";
   blueprint.workflowState.selectedObjectId = targetId === blueprint.storyBible.id ? "story-input" : targetId;
   blueprint.metadata.updatedAt = now();
@@ -475,18 +482,20 @@ export function completeGeneration(input: Blueprint, targetId: string, result: u
   }
   blueprint.workflowState.activeGeneration = null; refreshDependencies(blueprint); blueprint.metadata.updatedAt = now();
   blueprint.workflowState.generationError = null;
+  blueprint.workflowState.generationFailure = null;
   const errors = validateBlueprintStructure(blueprint); if (errors.length) throw new WorkflowError(errors.join("；"));
   return blueprint;
 }
 export function failGeneration(input: Blueprint, reason = "生成失败，请重试"): Blueprint {
   const blueprint = copy(input);
   const active = blueprint.workflowState.activeGeneration; if (!active) return blueprint;
-  if (active.targetId === "story-input") { blueprint.workflowState.generationError = reason; blueprint.workflowState.activeGeneration = null; blueprint.metadata.updatedAt = now(); return blueprint; }
+  blueprint.workflowState.generationError = reason;
+  blueprint.workflowState.generationFailure = { occurredAt: now(), providerContext: active.providerContext };
+  if (active.targetId === "story-input") { blueprint.workflowState.activeGeneration = null; blueprint.metadata.updatedAt = now(); return blueprint; }
   const plan = blueprint.workflowState.outlinePlans.find((row) => row.id === active.targetId);
   const target = active.targetId === "blueprint-review" ? blueprint.workflowState.review : plan ?? findEntity(blueprint, active.targetId);
   target.status = active.previousStatus;
   if ("reviewReasons" in target) target.reviewReasons = [...new Set([...target.reviewReasons, reason])];
-  blueprint.workflowState.generationError = reason;
   blueprint.workflowState.activeGeneration = null; blueprint.metadata.updatedAt = now(); return blueprint;
 }
 export function cancelGeneration(input: Blueprint): Blueprint {

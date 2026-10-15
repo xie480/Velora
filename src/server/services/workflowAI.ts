@@ -3,6 +3,7 @@
  * Credentials stay in the existing local vault; this bridge never approves content or expands an outline.
  */
 import { getActiveProviderProfileRow } from "./providerProfiles.js";
+import type { ProviderProfileRow } from "./providerProfiles.js";
 import { decryptSecret } from "./secretVault.js";
 import { ChatGPTTokenError, getChatGPTAccessToken } from "./chatgptOAuth.js";
 import { normalizeProviderBaseUrl } from "./openAICompatible.js";
@@ -115,8 +116,9 @@ export async function requestStructuredWorkflowOutput(
   prompt: string,
   signal?: AbortSignal,
   modelTier: keyof ProviderModels = "medium",
+  profileSnapshot?: ProviderProfileRow,
 ): Promise<unknown> {
-  const profile = getActiveProviderProfileRow();
+  const profile = profileSnapshot ?? getActiveProviderProfileRow();
   if (!profile) throw new WorkflowAIError("请先在模型与 API 设置中保存并激活一个模型预设。", "CONFIGURATION");
   const model = { small: profile.modelSmall, medium: profile.modelMedium, large: profile.modelLarge }[modelTier];
   const timeoutSignal = AbortSignal.timeout(generationTimeoutMs);
