@@ -18,7 +18,7 @@ const summaryFields: Record<EntityKind, string[]> = {
   volume: ["volumeNumber", "theme", "storyPhase", "conflict", "characterIds", "endingIds", "foreshadowing", "endingState"],
   chapter: ["chapterNumber", "storyPhase", "theme", "conflict", "summary", "startTime", "duration", "endCondition", "requiredBeats", "forbiddenEvents", "routes", "endingIds", "introducedForeshadowing", "resolvedForeshadowing", "retainedConditions"],
   chapterCharacterPlan: [],
-  criticalBranch: ["background", "preconditions"],
+  criticalBranch: ["background", "triggerMode", "triggerTiming", "triggerConditions", "preconditions", "choices"],
   gameSystem: ["systemType", "reason", "gameplayValue"],
   initialWorldState: ["initialTime", "initialLocation", "accessibleLocations"],
 };
@@ -27,6 +27,7 @@ const exactSummaryFields: Partial<Record<EntityKind, Set<string>>> = {
   character: new Set(["dynamicAttributes"]),
   volume: new Set(["characterIds", "endingIds", "foreshadowing", "endingState"]),
   chapter: new Set(["endCondition", "routes", "endingIds", "introducedForeshadowing", "resolvedForeshadowing", "retainedConditions"]),
+  criticalBranch: new Set(["triggerMode", "triggerTiming", "triggerConditions", "choices"]),
 };
 
 function excerpt(value: string): { excerpt: string; omittedCharacters: number } {
@@ -131,6 +132,7 @@ export function outlineContext(plan: OutlinePlan, detail: "full" | "summary" = "
     items: plan.items.map((item) => ({
       id: item.id, name: item.name, kind: item.kind, required: item.required, enabled: item.enabled,
       relatedIds: [...item.relatedIds], purpose: detail === "full" ? item.purpose : excerpt(item.purpose),
+      ...(item.kind === "criticalBranch" && item.branchPlan ? { branchPlan: structuredClone(item.branchPlan) } : {}),
     })),
   };
 }

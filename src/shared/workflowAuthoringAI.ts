@@ -3,6 +3,10 @@ import type { Blueprint } from "./workflow.js";
 
 const endingTypes = ["NORMAL", "HAPPY", "BAD", "FAKE", "TRUE", "SECRET", "SPECIAL"] as const;
 
+export const BRANCH_DETAIL_GUIDANCE = "关键分支详情的 branchPlan 仅来自已确认清单上下文，不属于返回 content 的字段。content 必须使用 triggerMode、triggerTiming、triggerConditions、choices 承接其规则；原样保留清单的触发方式、具体时机，以及条件触发时的全部触发条件。ALWAYS 表示推进到该时机必定出现，保留的条件草稿不生效；CONDITIONAL 表示全部触发条件满足才出现。choices 必须逐项保留 branchPlan.options 的 id 和 label，并在各项中展开实际效果、隐藏选项及其解锁条件。不得静默增删选项、换名或改变出现规则；分支出现条件与选项解锁条件分别填写。";
+
+export const BRANCH_PLANNING_GUIDANCE = "关键分支规划必须在清单阶段返回 branchPlan，不能把分支选项和出现规则只写进 name 或 purpose。triggerTiming 写明本章的具体事件节点及先后时机；triggerMode=ALWAYS 表示进行到该节点必定出现，triggerMode=CONDITIONAL 表示满足 triggerConditions 中全部条件才出现，条件不得用‘无’或占位回避。ALWAYS 不附加触发条件，保留的条件文本不生效。options 至少两个，每项给出稳定且互不重复的 id（仅字母、数字、下划线或短横线）、具体可选行动 label 与行动或直接分歧结果 description，名称不能重复，也不能只概括‘存在两条路线’。分支出现条件与选项解锁条件是不同规则；隐藏选项的解锁条件在详情中另写。这里完成可审核的选择结构和触发规则；效果数值、关系变化、后续路线与伏笔仍在详情中展开。生成或修改详情必须原样沿用已确认清单 branchPlan 的触发方式、时机、条件、选项 id 和 label；不能静默增删、换名或改变出现规则。";
+
 /** Prevent a completed AI design set from collapsing to a single type; manual editing stays unrestricted. */
 export function endingTypesForTarget(blueprint: Blueprint, targetId: string): readonly typeof endingTypes[number][] {
   const plan = blueprint.workflowState.outlinePlans.find((item) => item.stageId === "endings");

@@ -84,6 +84,10 @@ test("AI full-content contracts require every defined field while ordinary draft
       assert.equal(schema.safeParse({ content: complete }).success, false, "empty draft classification cannot be generated");
       complete.endingType = "TRUE";
     }
+    if (kind === "criticalBranch") {
+      assert.equal(schema.safeParse({ content: complete }).success, false, "empty branch trigger cannot be generated");
+      complete.triggerMode = "ALWAYS"; complete.triggerTiming = "取得照片后、离开档案室前";
+    }
     assert.equal(schema.safeParse({ content: complete }).success, true, `${kind}: complete shape`);
     for (const field of entityFields[kind]) {
       const incomplete = { ...complete };

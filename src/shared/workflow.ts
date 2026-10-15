@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { requirementEvidenceErrors, requirementEvidenceListSchema } from "./workflowQuality.js";
+import { branchPlanErrors, branchTriggerErrors, requirementEvidenceErrors, requirementEvidenceListSchema } from "./workflowQuality.js";
 
 export const BLUEPRINT_SCHEMA_VERSION = 4;
 export const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
@@ -45,7 +45,7 @@ export const entityFields: Record<EntityKind, FieldDefinition[]> = {
   volume: [number("volumeNumber", "卷序号"), text("theme", "本卷主题"), text("storyPhase", "剧情阶段"), text("conflict", "核心冲突"), refs("characterIds", "主要人物", "character", true), refs("endingIds", "推进结局", "ending", true), list("foreshadowing", "主要伏笔"), text("endingState", "本卷结束故事状态")],
   chapter: [number("chapterNumber", "章序号"), text("storyPhase", "故事阶段"), text("theme", "主题"), text("conflict", "主要矛盾"), text("summary", "剧情概要"), text("startTime", "起始时间"), text("duration", "预计时间跨度"), text("endCondition", "Chapter End Condition"), list("requiredBeats", "Required Events / Beats", true), list("optionalEvents", "Optional Events"), list("forbiddenEvents", "Forbidden Events"), list("routes", "推进路线", true), refs("endingIds", "关联结局", "ending", true), list("introducedForeshadowing", "新增伏笔"), list("resolvedForeshadowing", "回收伏笔"), list("retainedConditions", "后续保留条件")],
   chapterCharacterPlan: [json("characters", "角色本章状态与变化", true)],
-  criticalBranch: [text("background", "出现背景"), list("preconditions", "出现前提"), json("choices", "选项 / 隐藏选项 / 条件 / 效果", true), refs("endingIds", "关联结局", "ending", true), list("foreshadowing", "前期伏笔要求")],
+  criticalBranch: [text("background", "出现背景"), text("triggerMode", "触发方式：ALWAYS 必定触发 / CONDITIONAL 条件触发"), text("triggerTiming", "具体触发时机"), list("triggerConditions", "分支触发条件"), list("preconditions", "出现前提"), json("choices", "选项 / 隐藏选项 / 条件 / 效果", true), refs("endingIds", "关联结局", "ending", true), list("foreshadowing", "前期伏笔要求")],
   gameSystem: [text("systemType", "系统类型"), text("reason", "为什么需要"), text("gameplayValue", "玩法价值"), refs("chapterIds", "作用章节", "chapter"), refs("characterIds", "作用人物", "character"), refs("endingIds", "作用结局", "ending"), text("worldPresentation", "世界观表现形式"), json("configuration", "系统配置（静态定义）")],
   initialWorldState: [text("initialTime", "初始时间"), text("initialLocation", "初始地点"), list("accessibleLocations", "初始可访问地点", true), json("characterLocations", "人物初始所在地"), json("characterRelationships", "人物初始关系"), json("characterAttributes", "人物初始属性"), json("playerAttributes", "玩家初始属性"), list("inventory", "初始道具"), list("publicInformation", "初始公开信息"), list("hiddenInformation", "初始隐藏信息"), json("flags", "初始 Flag"), list("historicalEvents", "已经发生的历史事件")],
 };
@@ -61,7 +61,11 @@ const textList = z.array(z.string().min(1).max(5000)).max(500);
 const attributeSchema = z.object({ key: idSchema, label: shortText, min: z.number(), max: z.number(), initial: z.number() }).strict().refine((value) => value.min <= value.initial && value.initial <= value.max, "属性初始值必须位于 min / max 之间");
 const relationshipSchema = z.object({ fromCharacterId: idSchema, toCharacterId: idSchema, relationship: prose, initialValue: z.number().optional() }).strict();
 const characterChangeSchema = z.object({ characterId: idSchema, startState: prose, goal: prose, mentalChange: prose, relationshipChange: prose, knownInformation: textList, forbiddenInformation: textList, attributeChanges: z.array(z.object({ key: idSchema, delta: z.number() }).strict()).max(100), endState: prose }).strict();
-const choiceSchema = z.object({ id: idSchema, label: shortText, hidden: z.boolean(), unlockConditions: textList, effects: textList, relationshipEffects: textList, futureChapterEffects: textList, opensRoutes: textList, closesRoutes: textList, endingIds: idList }).strict();
+const branchTriggerModeSchema = z.enum(["", "ALWAYS", "CONDITIONAL"]);
+export const branchPlanSchema = z.object({ triggerMode: branchTriggerModeSchema, triggerTiming: prose, triggerConditions: textList, options: z.array(z.object({ id: idSchema, label: shortText, description: z.string().max(5000).default("") }).strict()).max(100) }).strict();
+export type BranchPlan = z.infer<typeof branchPlanSchema>;
+export function emptyBranchPlan(): BranchPlan { return { triggerMode: "", triggerTiming: "", triggerConditions: [], options: [] }; }
+const choiceSchema = z.object({ id: idSchema, label: shortText, description: z.string().max(5000).default(""), hidden: z.boolean(), unlockConditions: textList, effects: textList, relationshipEffects: textList, futureChapterEffects: textList, opensRoutes: textList, closesRoutes: textList, endingIds: idList }).strict();
 const nestedNumbers = z.record(idSchema, z.record(idSchema, z.number()));
 const overrides: Partial<Record<EntityKind, Record<string, z.ZodType>>> = {
   character: { dynamicAttributes: z.array(attributeSchema).max(100).default([]) },
@@ -69,7 +73,7 @@ const overrides: Partial<Record<EntityKind, Record<string, z.ZodType>>> = {
   // Blank is an unfilled draft; generated content and approval still require a concrete classification.
   ending: { endingType: z.enum(["", "NORMAL", "HAPPY", "BAD", "FAKE", "TRUE", "SECRET", "SPECIAL"]).default("") },
   chapterCharacterPlan: { characters: z.array(characterChangeSchema).max(100).default([]) },
-  criticalBranch: { choices: z.array(choiceSchema).max(100).default([]) },
+  criticalBranch: { triggerMode: branchTriggerModeSchema.default(""), choices: z.array(choiceSchema).max(100).default([]) },
   initialWorldState: {
     characterLocations: z.record(idSchema, shortText).default({}),
     characterRelationships: z.array(relationshipSchema).max(1000).default([]),
@@ -151,7 +155,7 @@ export const entitySchema = z.object({ id: idSchema, kind: z.enum(entityKinds), 
   if (!result.success) for (const issue of result.error.issues) context.addIssue({ code: "custom", path: ["content", ...issue.path], message: issue.message });
 });
 export type WorkflowEntity = z.infer<typeof entitySchema>;
-export const outlineItemSchema = z.object({ id: idSchema, name: shortText.min(1), kind: z.enum(["character", "ending", "criticalBranch", "gameSystem"]), source: z.enum(["USER", "AI"]), purpose: z.string().max(31_000), required: z.boolean(), enabled: z.boolean(), relatedIds: idList, userModified: z.boolean() }).strict();
+export const outlineItemSchema = z.object({ id: idSchema, name: shortText.min(1), kind: z.enum(["character", "ending", "criticalBranch", "gameSystem"]), source: z.enum(["USER", "AI"]), purpose: z.string().max(31_000), required: z.boolean(), enabled: z.boolean(), relatedIds: idList, userModified: z.boolean(), branchPlan: branchPlanSchema.optional() }).strict();
 export type OutlineItem = z.infer<typeof outlineItemSchema>;
 export const outlinePlanSchema = z.object({ id: idSchema, stageId: z.enum(stageIds), type: z.literal("AI_PLANNED"), parentId: idSchema.nullable(), name: shortText, status: z.enum(approvalStatuses), revision: z.number().int().min(0), userModified: z.boolean(), reviewReasons: textList, items: z.array(outlineItemSchema).max(100), dependencies: dependencyIdList }).strict();
 export type OutlinePlan = z.infer<typeof outlinePlanSchema>;
@@ -313,6 +317,24 @@ function fillMissingStoryBibleIntent(blueprint: Blueprint): boolean {
 function normalizeCurrentBlueprint(blueprint: Blueprint): Blueprint {
   const sourceIntentFieldsAdded = fillMissingStoryBibleIntent(blueprint);
   for (const row of allEntities(blueprint)) row.content = contentSchemas[row.kind].parse(row.content) as WorkflowEntity["content"];
+  // Older documents have no trigger contract. Preserve prose/choices instead of guessing defaults.
+  const wasApproved = (row: { id: string; status: ApprovalStatus }): boolean => row.status === "APPROVED" || (row.status === "GENERATING" && blueprint.workflowState.activeGeneration?.targetId === row.id && blueprint.workflowState.activeGeneration.previousStatus === "APPROVED");
+  const incompletePlans = blueprint.workflowState.outlinePlans.filter((plan) => plan.stageId === "branches" && wasApproved(plan) && plan.items.some((item) => item.enabled && branchPlanErrors(item.branchPlan).length));
+  const incompleteDetails = blueprint.criticalBranches.filter((row) => wasApproved(row) && branchTriggerErrors(row.content).length);
+  if (incompletePlans.length || incompleteDetails.length) {
+    const reason = "关键分支规划需补全具体选项、触发时机及触发条件；原有创作内容已保留";
+    const affected = [...incompletePlans, ...blueprint.criticalBranches.filter((row) => incompletePlans.some((plan) => plan.items.some((item) => item.id === row.id))), ...incompleteDetails,
+      ...allEntities(blueprint).filter((row) => entityStage(row.kind) === "systems"), ...blueprint.workflowState.outlinePlans.filter((plan) => plan.stageId === "systems")];
+    const active = blueprint.workflowState.activeGeneration;
+    if (active && (affected.some((row) => row.id === active.targetId) || active.targetId === "blueprint-review")) {
+      blueprint.workflowState.activeGeneration = null;
+      blueprint.workflowState.generationError = reason;
+    }
+    for (const row of affected) if (row.status !== "DRAFT") { row.status = "NEEDS_REVIEW"; row.reviewReasons = [...new Set([...row.reviewReasons, reason])]; }
+    for (const stage of stageIds.slice(stageIds.indexOf("branches"))) blueprint.workflowState.stageConfirmations[stage] = false;
+    if (blueprint.workflowState.review.status !== "DRAFT") blueprint.workflowState.review.status = "NEEDS_REVIEW";
+    blueprint.workflowState.review.basedOnContentRevision = null;
+  }
   if (sourceIntentFieldsAdded && !["DRAFT", "GENERATING"].includes(blueprint.storyBible.status)) {
     blueprint.storyBible.status = "NEEDS_REVIEW";
     blueprint.storyBible.reviewReasons = [...new Set([...blueprint.storyBible.reviewReasons, "基础创作意图已纳入 Story Bible，请检查新增字段"])];
@@ -474,9 +496,17 @@ export function entityApprovalErrors(blueprint: Blueprint, entity: WorkflowEntit
     }
   }
   if (entity.kind === "criticalBranch") {
+    errors.push(...branchTriggerErrors(entity.content));
     const choices = entity.content.choices as Array<z.infer<typeof choiceSchema>>;
     if (choices.length < 2) errors.push("关键分支至少需要两个选项");
     if (new Set(choices.map((choice) => choice.id)).size !== choices.length) errors.push("选项 ID 不得重复");
+    if (new Set(choices.map((choice) => choice.label.trim().normalize("NFC"))).size !== choices.length) errors.push("选项名称不得重复");
+    const planned = blueprint.workflowState.outlinePlans.flatMap((plan) => plan.items).find((item) => item.id === entity.id)?.branchPlan;
+    if (planned) {
+      errors.push(...branchPlanErrors(planned));
+      if (entity.content.triggerMode !== planned.triggerMode || entity.content.triggerTiming !== planned.triggerTiming || (planned.triggerMode === "CONDITIONAL" && JSON.stringify(entity.content.triggerConditions) !== JSON.stringify(planned.triggerConditions))) errors.push("分支详情的触发方式、时机和条件必须与已确认清单一致；如需调整请先修改分支规划");
+      if (choices.length !== planned.options.length || planned.options.some((option) => !choices.some((choice) => choice.id === option.id && choice.label === option.label))) errors.push("分支详情必须保留已确认清单的全部选项 ID 和名称；如需增删请先修改分支规划");
+    }
     for (const choice of choices) {
       if (!choice.label.trim()) errors.push("选项名称不能为空");
       if (choice.hidden && !choice.unlockConditions.length) errors.push("隐藏选项须声明解锁条件");
@@ -545,6 +575,8 @@ export function validateBlueprintStructure(blueprint: Blueprint): string[] {
       if (item.id === plan.id || item.id === "blueprint-review" || item.id === "story-input") errors.push(`${plan.name}: 非法项目 ID`);
       for (const id of item.relatedIds) { const target = entities.find((row) => row.id === id); if (!target) errors.push(`${item.name}: 无效清单引用 ${id}`); else if (!canReferenceEntity(blueprint, plan, target)) errors.push(`${item.name}: 清单引用违反前置方向 ${id}`); }
       if (plan.status === "APPROVED" && item.enabled && !entities.some((entity) => entity.id === item.id && entity.kind === item.kind && entity.parentId === plan.parentId)) errors.push(`${item.name}: 已确认清单缺少对应实体`);
+      if (item.kind !== "criticalBranch" && item.branchPlan !== undefined) errors.push(`${item.name}: 只有关键分支允许设置分支规划`);
+      if (plan.status === "APPROVED" && item.enabled && item.kind === "criticalBranch") errors.push(...branchPlanErrors(item.branchPlan).map((error) => `${item.name}: ${error}`));
     }
   }
   for (const entity of entities.filter((row) => ["character", "ending", "criticalBranch", "gameSystem"].includes(row.kind))) {

@@ -1,5 +1,27 @@
 import { z } from "zod";
-import type { Blueprint, EntityKind, ReviewIssue, WorkflowEntity } from "./workflow.js";
+import { hasUncertainAuthoringValue } from "./workflowAuthoringAI.js";
+import type { Blueprint, BranchPlan, EntityKind, ReviewIssue, WorkflowEntity } from "./workflow.js";
+
+/** Drafts can remain incomplete; only reviewable decisions pass the approval boundary. */
+export function branchTriggerErrors(plan: { triggerMode?: unknown; triggerTiming?: unknown; triggerConditions?: unknown }): string[] {
+  const errors: string[] = [];
+  const concrete = (value: unknown): value is string => typeof value === "string" && Boolean(value.trim()) && !/^无[。.!！]?$/u.test(value.trim()) && !hasUncertainAuthoringValue(value);
+  if (plan.triggerMode !== "ALWAYS" && plan.triggerMode !== "CONDITIONAL") errors.push("请选择关键分支的触发方式：必定触发或条件触发");
+  if (!concrete(plan.triggerTiming)) errors.push("请填写关键分支的具体触发时机");
+  if (plan.triggerMode === "CONDITIONAL" && (!Array.isArray(plan.triggerConditions) || !plan.triggerConditions.length || plan.triggerConditions.some((condition) => !concrete(condition)))) errors.push("条件触发的关键分支必须填写具体触发条件");
+  return errors;
+}
+
+export function branchPlanErrors(plan?: BranchPlan): string[] {
+  if (!plan) return ["关键分支规划必须给出具体选项、触发方式和触发时机"];
+  const errors = branchTriggerErrors(plan);
+  if (plan.options.length < 2) errors.push("关键分支规划至少需要两个具体选项");
+  if (plan.options.some((option) => !option.label.trim())) errors.push("分支规划选项名称不能为空");
+  if (hasUncertainAuthoringValue(plan.options)) errors.push("分支规划选项必须给出确定行动，不能使用待补充或待确认占位");
+  if (new Set(plan.options.map((option) => option.id)).size !== plan.options.length) errors.push("分支规划选项 ID 不得重复");
+  if (new Set(plan.options.map((option) => normalized(option.label))).size !== plan.options.length) errors.push("分支规划选项名称不得重复");
+  return errors;
+}
 
 const requirementFields = {
   presetEvents: { label: "预设事件", kinds: ["chapter"] },

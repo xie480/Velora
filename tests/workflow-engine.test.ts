@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { getStoryRequirements } from "../src/shared/workflowQuality.js";
+import { branchPlanErrors, getStoryRequirements } from "../src/shared/workflowQuality.js";
 import { activeApprovedCharacters, allEntities, allowedReferenceEntities, blueprintSchema, canReferenceEntity, emptyContent, entityApprovalErrors, entityFields, migrateBlueprint, previewImport, storyInputSchema, validateBlueprintStructure } from "../src/shared/workflow.js";
 import type { Blueprint, Content, OutlineItem, StageId, WorkflowEntity } from "../src/shared/workflow.js";
 import {
@@ -26,7 +26,11 @@ function contentFor(bp: Blueprint, row: WorkflowEntity): Content {
   const characters = activeApprovedCharacters(bp);
   if (row.kind === "relationships") content.relationships = characters.length > 1 ? [{ fromCharacterId: characters[0].id, toCharacterId: characters[1].id, relationship: "尚待建立信任" }] : [];
   if (row.kind === "chapterCharacterPlan") content.characters = characters.map((character) => ({ characterId: character.id, startState: "谨慎", goal: "寻找线索", mentalChange: "开始信任", relationshipChange: "建立合作", knownInformation: ["照片"], forbiddenInformation: ["核心秘密"], attributeChanges: [{ key: "trust", delta: 5 }], endState: "愿意合作" }));
-  if (row.kind === "criticalBranch") content.choices = ["公开", "保留"].map((label, index) => ({ id: `choice-${index}`, label, hidden: false, unlockConditions: [], effects: [`${label}情报`], relationshipEffects: ["改变信任"], futureChapterEffects: ["改变后续调查"], opensRoutes: ["主线"], closesRoutes: [], endingIds: bp.endings.map((ending) => ending.id) }));
+  if (row.kind === "criticalBranch") {
+    const plan = bp.workflowState.outlinePlans.flatMap((plan) => plan.items).find((item) => item.id === row.id)!.branchPlan!;
+    content.triggerMode = plan.triggerMode; content.triggerTiming = plan.triggerTiming; content.triggerConditions = plan.triggerConditions;
+    content.choices = plan.options.map((option) => ({ ...option, hidden: false, unlockConditions: [], effects: [`${option.label}情报`], relationshipEffects: ["改变信任"], futureChapterEffects: ["改变后续调查"], opensRoutes: ["主线"], closesRoutes: [], endingIds: bp.endings.map((ending) => ending.id) }));
+  }
   if (row.kind === "initialWorldState") {
     content.initialTime = "第一日早晨"; content.initialLocation = "学院"; content.accessibleLocations = ["学院"];
     content.characterLocations = Object.fromEntries(characters.map((character) => [character.id, "学院"]));
@@ -40,7 +44,7 @@ function approve(bp: Blueprint, id: string): Blueprint {
 }
 function confirm(bp: Blueprint, stageId: StageId): Blueprint { return applyWorkflowCommand(bp, { type: "confirmStage", stageId }); }
 function planResult(kind: OutlineItem["kind"], names = [kind]): { items: unknown[] } {
-  return { items: names.map((name) => ({ name, kind, source: "AI", purpose: "推进调查主线", required: true, enabled: true, relatedIds: [] })) };
+  return { items: names.map((name) => ({ name, kind, source: "AI", purpose: "推进调查主线", required: true, enabled: true, relatedIds: [], ...(kind === "criticalBranch" ? { branchPlan: { triggerMode: "ALWAYS", triggerTiming: "主角取得照片后、离开档案室前", triggerConditions: [], options: [{ id: "reveal", label: "公开照片", description: "向同伴共享线索" }, { id: "keep", label: "保留照片", description: "独自保留照片继续核查" }] } } : {}) })) };
 }
 function approvePlan(bp: Blueprint, id: string, result: unknown): Blueprint {
   return applyWorkflowCommand(generated(bp, id, result), { type: "approveOutline", outlineId: id });
@@ -171,6 +175,85 @@ test("卷全部审批后才逐章生成，第五阶段必须按本章人物和�
   assert.throws(() => assertCanGenerate(bp, nextPlan.id), /之前的必需/);
   bp = approve(bp, bp.criticalBranches[0].id);
   assert.doesNotThrow(() => assertCanGenerate(bp, nextPlan.id));
+});
+
+test("关键分支规划在清单阶段审批具体选项和触发规则，语义概括只能作为可保存草稿", () => {
+  let bp = completedChapters();
+  bp = approve(bp, bp.chapterCharacterPlans[0].id);
+  const plan = bp.workflowState.outlinePlans.find((row) => row.parentId === bp.chapters[0].id)!;
+  const summary: OutlineItem = { id: "ask-or-search", name: "先询问周叔，还是先沿书页痕迹查找", kind: "criticalBranch", source: "USER", purpose: "选择开始调查的方式", required: true, enabled: true, relatedIds: [], userModified: true };
+  bp = applyWorkflowCommand(bp, { type: "updateOutline", outlineId: plan.id, items: [summary] });
+  assert.throws(() => applyWorkflowCommand(bp, { type: "approveOutline", outlineId: plan.id }), /具体选项.*触发/);
+  const branchPlan = { triggerMode: "CONDITIONAL" as const, triggerTiming: "确认旧书带有陌生批注后、离开书店前", triggerConditions: ["已发现书页批注", "周叔仍在店内"], options: [{ id: "ask", label: "向周叔询问旧书来历", description: "获取他的有限回忆" }, { id: "trace", label: "先核查书页上的痕迹", description: "取得新的核对方向" }] };
+  const target = getGenerationTarget(bp, plan.id);
+  const { id: _id, userModified: _modified, ...generatedItem } = summary;
+  assert.equal(target.schema.safeParse({ items: [generatedItem] }).success, false);
+  assert.equal(target.schema.safeParse({ items: [{ ...generatedItem, branchPlan }] }).success, true);
+  assert.match(target.prompt, /triggerTiming.*triggerMode=ALWAYS.*triggerMode=CONDITIONAL/);
+  bp = applyWorkflowCommand(bp, { type: "updateOutline", outlineId: plan.id, items: [{ ...summary, branchPlan }] });
+  bp = applyWorkflowCommand(bp, { type: "approveOutline", outlineId: plan.id });
+  const row = bp.criticalBranches[0];
+  assert.equal(row.content.triggerMode, "CONDITIONAL");
+  assert.equal(row.content.triggerTiming, branchPlan.triggerTiming);
+  assert.deepEqual(row.content.triggerConditions, branchPlan.triggerConditions);
+  assert.deepEqual((row.content.choices as Array<{ id: string; label: string }>).map(({ id, label }) => ({ id, label })), branchPlan.options.map(({ id, label }) => ({ id, label })));
+  assert.match(JSON.stringify(getGenerationTarget(bp, row.id).context), /向周叔询问旧书来历/);
+  const content = contentFor(bp, row);
+  const changed = structuredClone(content);
+  (changed.choices as Array<{ label: string }>)[0].label = "跳过调查";
+  const token = "branch-drift";
+  assert.throws(() => completeGeneration(beginGeneration(bp, row.id, token), row.id, { content: changed }, token), /全部选项 ID 和名称/);
+  assert.deepEqual(row.content.triggerConditions, branchPlan.triggerConditions);
+  const edited = applyWorkflowCommand(bp, { type: "updateEntity", entityId: row.id, name: row.name, content: { ...content, triggerTiming: "次日早晨" } });
+  assert.throws(() => applyWorkflowCommand(edited, { type: "approveEntity", entityId: row.id }), /与已确认清单一致/);
+});
+
+test("分支触发规则区分条件触发和必定触发，拒绝缺项、重复选项和待定占位", () => {
+  const valid = { triggerMode: "CONDITIONAL" as const, triggerTiming: "发现照片后、与同伴分别前", triggerConditions: ["已取得照片"], options: [{ id: "reveal", label: "公开照片", description: "向同伴共享" }, { id: "keep", label: "保留照片", description: "独自核查" }] };
+  assert.deepEqual(branchPlanErrors(valid), []);
+  for (const branchPlan of [undefined, { ...valid, triggerMode: "" as const }, { ...valid, triggerTiming: " " }, { ...valid, triggerTiming: "无" }, { ...valid, triggerConditions: [] }, { ...valid, triggerConditions: ["待确认"] }, { ...valid, options: valid.options.slice(0, 1) }, { ...valid, options: [valid.options[0], valid.options[0]] }]) assert.ok(branchPlanErrors(branchPlan).length);
+  assert.deepEqual(branchPlanErrors({ ...valid, triggerMode: "ALWAYS", triggerConditions: [] }), []);
+  assert.deepEqual(branchPlanErrors({ ...valid, triggerMode: "ALWAYS", triggerConditions: ["保留的用户条件草稿"] }), []);
+});
+
+test("必定触发保留切换前的条件草稿，非生效占位不阻塞详情生成", () => {
+  let bp = completedChapters();
+  bp = approve(bp, bp.chapterCharacterPlans[0].id);
+  const outlineId = `outline-branches-${bp.chapters[0].id}`;
+  const item: OutlineItem = { id: "mandatory-branch", name: "照片如何处理", kind: "criticalBranch", source: "USER", purpose: "确定调查的起始方式", required: true, enabled: true, relatedIds: [], userModified: true, branchPlan: { triggerMode: "ALWAYS", triggerTiming: "取得照片后立即出现", triggerConditions: ["待确认"], options: [{ id: "reveal", label: "公开照片", description: "与同伴共享" }, { id: "keep", label: "保留照片", description: "独自核查" }] } };
+  bp = applyWorkflowCommand(bp, { type: "updateOutline", outlineId, items: [item] });
+  bp = applyWorkflowCommand(bp, { type: "approveOutline", outlineId });
+  bp = approve(bp, item.id);
+  assert.equal(bp.criticalBranches[0].status, "APPROVED");
+  assert.deepEqual(bp.criticalBranches[0].content.triggerConditions, ["待确认"]);
+});
+
+test("旧分支已审批资料保留原文和选项、重新审核且绝不推断触发方式", () => {
+  let bp = completedChapters();
+  bp = approve(bp, bp.chapterCharacterPlans[0].id);
+  const outlineId = `outline-branches-${bp.chapters[0].id}`;
+  bp = approvePlan(bp, outlineId, planResult("criticalBranch", ["公开照片"]));
+  bp = approve(bp, bp.criticalBranches[0].id);
+  const legacy = structuredClone(bp);
+  const plan = legacy.workflowState.outlinePlans.find((row) => row.id === outlineId)!;
+  delete plan.items[0].branchPlan;
+  const branch = legacy.criticalBranches[0];
+  const choices = structuredClone(branch.content.choices);
+  delete branch.content.triggerMode; delete branch.content.triggerTiming; delete branch.content.triggerConditions;
+  legacy.workflowState.stageConfirmations.branches = true;
+  legacy.workflowState.stageConfirmations.systems = true;
+  legacy.workflowState.stageConfirmations.review = true;
+  const restored = migrateBlueprint(legacy) as Blueprint;
+  assert.equal(restored.workflowState.outlinePlans.find((row) => row.id === outlineId)!.status, "NEEDS_REVIEW");
+  assert.equal(restored.workflowState.outlinePlans.find((row) => row.id === outlineId)!.items[0].branchPlan, undefined);
+  assert.equal(restored.criticalBranches[0].status, "NEEDS_REVIEW");
+  assert.equal(restored.criticalBranches[0].content.triggerMode, "");
+  assert.equal(restored.criticalBranches[0].content.triggerTiming, "");
+  assert.deepEqual(restored.criticalBranches[0].content.choices, choices);
+  assert.deepEqual([restored.workflowState.stageConfirmations.branches, restored.workflowState.stageConfirmations.systems, restored.workflowState.stageConfirmations.review], [false, false, false]);
+  assert.equal(previewImport("blueprint", legacy).valid, true);
+  assert.equal(canFinalize(restored), false);
+  assert.deepEqual(migrateBlueprint(restored), restored, "normalization is idempotent");
 });
 
 test("修改前置人物保留所有后续内容，传播复审并使总体检查过期", () => {

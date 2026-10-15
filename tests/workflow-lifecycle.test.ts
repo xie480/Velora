@@ -32,7 +32,11 @@ function fixtureContent(blueprint: Blueprint, entity: WorkflowEntity): Content {
   if (entity.kind === "relationships") content.relationships = [{ fromCharacterId: blueprint.characters[0].id, toCharacterId: blueprint.characters[1].id, relationship: "合作调查，尚未完全信任" }];
   if (entity.kind === "ending") content.endingType = "NORMAL";
   if (entity.kind === "chapterCharacterPlan") content.characters = blueprint.characters.map((character) => ({ characterId: character.id, startState: "谨慎", goal: "找到照片来源", mentalChange: "建立信任", relationshipChange: "愿意合作", knownInformation: ["照片存在"], forbiddenInformation: ["旧案真相"], attributeChanges: [{ key: "trust", delta: 5 }], endState: "愿意共享线索" }));
-  if (entity.kind === "criticalBranch") content.choices = ["公开照片", "暂时保密"].map((label, index) => ({ id: `choice-${index}`, label, hidden: index === 1, unlockConditions: index === 1 ? ["获得保密承诺"] : [], effects: [label], relationshipEffects: ["影响信任"], futureChapterEffects: ["改变第二章调查方式"], opensRoutes: ["调查线"], closesRoutes: [], endingIds: blueprint.endings.map((ending) => ending.id) }));
+  if (entity.kind === "criticalBranch") {
+    const plan = blueprint.workflowState.outlinePlans.flatMap((plan) => plan.items).find((item) => item.id === entity.id)!.branchPlan!;
+    content.triggerMode = plan.triggerMode; content.triggerTiming = plan.triggerTiming; content.triggerConditions = plan.triggerConditions;
+    content.choices = plan.options.map((option, index) => ({ ...option, hidden: index === 1, unlockConditions: index === 1 ? ["获得保密承诺"] : [], effects: [option.label], relationshipEffects: ["影响信任"], futureChapterEffects: ["改变第二章调查方式"], opensRoutes: ["调查线"], closesRoutes: [], endingIds: blueprint.endings.map((ending) => ending.id) }));
+  }
   if (entity.kind === "gameSystem") content.configuration = { clueVisibility: "公开或仅本人可见" };
   if (entity.kind === "initialWorldState") {
     content.initialLocation = "学院"; content.accessibleLocations = ["学院", "档案室"];
@@ -55,7 +59,7 @@ test("七阶段经真实 Workflow API 与 SQLite 完成 Finalize，导出重导�
     if (plan) {
       const kind = plan.stageId === "characters" ? "character" : plan.stageId === "endings" ? "ending" : plan.stageId === "branches" ? "criticalBranch" : "gameSystem";
       const names = kind === "character" ? ["Alice", "Bob"] : kind === "ending" ? ["Normal End"] : kind === "criticalBranch" ? ["是否公开照片"] : ["线索系统"];
-      return { items: names.map((name) => ({ name, kind, source: "AI", purpose: "推进调查线并为结局提供必要依据", required: true, enabled: true, relatedIds: [] })) };
+      return { items: names.map((name) => ({ name, kind, source: "AI", purpose: "推进调查线并为结局提供必要依据", required: true, enabled: true, relatedIds: [], ...(kind === "criticalBranch" ? { branchPlan: { triggerMode: "CONDITIONAL", triggerTiming: "取得照片后、与同伴分别前", triggerConditions: ["已取得照片"], options: [{ id: "reveal", label: "公开照片", description: "向同伴共享调查线索" }, { id: "keep", label: "暂时保密", description: "保留照片继续独自核查" }] } } : {}) })) };
     }
     return { content: fixtureContent(blueprint, allEntities(blueprint).find((row) => row.id === targetId)!) };
   });
