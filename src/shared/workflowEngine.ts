@@ -548,6 +548,7 @@ export function completeGeneration(input: Blueprint, targetId: string, result: u
     if (!validation.success) throw new WorkflowError("AI 生成内容不完整或字段无效，请按当前 Schema 返回完整内容。");
     const parsed = validation.data as { content: Content; additionSuggestions?: z.infer<typeof generatedAdditionSchema>[] };
     const generatedFields = Object.fromEntries(Object.entries(parsed.content).filter(([key]) => !key.startsWith("source") && !["presetCharacters", "presetEvents", "presetBranches", "presetEndings", "requiredContent", "forbiddenChanges", "requirementEvidence"].includes(key) && !(row.kind === "criticalBranch" && parsed.content.triggerMode === "ALWAYS" && ["triggerConditions", "triggerRule"].includes(key))));
+    if (row.kind === "criticalBranch" && Array.isArray(generatedFields.choices)) generatedFields.choices = generatedFields.choices.map((choice) => choice && typeof choice === "object" && !Array.isArray(choice) && !choice.hidden ? Object.fromEntries(Object.entries(choice).filter(([key]) => key !== "visibilityRule")) : choice);
     if (hasUncertainAuthoringValue(generatedFields)) throw new WorkflowError("AI 生成包含不确定占位，请给出明确创作结论；原有内容已保留。");
     if ((row.kind === "volume" && parsed.content.volumeNumber !== row.content.volumeNumber) || (row.kind === "chapter" && parsed.content.chapterNumber !== row.content.chapterNumber)) throw new WorkflowError("AI 输出不得改变固定卷章结构");
     row.content = parsed.content as WorkflowEntity["content"];

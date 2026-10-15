@@ -94,6 +94,33 @@ test("AI option schemas require every rule key and accept explicit unused rules 
   assert.equal(findEmptyFormFillFields(blueprint, branch.id, { content: { choices: [{ ...choice, unlockRule: null }] } }, ["choices"]).length, 1);
 });
 
+test("non-hidden option visibility drafts retain undecided text during AI field filling and become mandatory when enabled", () => {
+  const { blueprint, entity } = fixture();
+  const plan = blueprint.workflowState.outlinePlans.find((row) => row.stageId === "branches")!;
+  const branch = entity("criticalBranch", "branch-inactive-visibility");
+  branch.parentId = plan.parentId;
+  branch.status = "GENERATING";
+  branch.content.triggerMode = "ALWAYS";
+  branch.content.triggerTiming = "走出门口时";
+  const first = { id: "leave", label: "直接离开", description: "返回街道", hidden: false, unlockConditions: [], effects: ["返回街道"], relationshipEffects: [], futureChapterEffects: [], opensRoutes: [], closesRoutes: [], endingIds: [], visibilityRule: { kind: "narrative", text: "待定" }, unlockRule: { kind: "always" }, stateEffects: [] };
+  const choices = [first, { ...first, id: "stay", label: "留在门口", description: "继续等待" }];
+  branch.content.choices = structuredClone(choices);
+  blueprint.criticalBranches.push(branch);
+  plan.items = [{ id: branch.id, name: branch.name, kind: "criticalBranch", source: "USER", purpose: "决定去留", required: true, enabled: true, relatedIds: [], userModified: true, branchPlan: { triggerMode: "ALWAYS", triggerTiming: "走出门口时", triggerConditions: [], triggerRule: null, options: choices.map(({ id, label, description }) => ({ id, label, description })) } }];
+  plan.status = "APPROVED";
+  blueprint.workflowState.activeGeneration = { token: "visibility-fill", targetId: branch.id, startedAt: new Date().toISOString(), previousStatus: "PENDING_REVIEW", providerContext: null };
+  const output = { content: { choices } };
+  assert.deepEqual(findEmptyFormFillFields(blueprint, branch.id, output, ["choices"]), []);
+  const completed = completeFormFill(blueprint, branch.id, output, ["choices"], "visibility-fill");
+  assert.deepEqual(completed.criticalBranches[0].content.choices, choices);
+  assert.deepEqual(branch.content.choices, choices, "input drafts remain untouched");
+  const enabled = { content: { choices: [{ ...first, hidden: true }, choices[1]] } };
+  assert.equal(findEmptyFormFillFields(blueprint, branch.id, enabled, ["choices"]).length, 1);
+  assert.throws(() => completeFormFill(blueprint, branch.id, enabled, ["choices"], "visibility-fill"), /空白|不确定/);
+  assert.match(BRANCH_DETAIL_GUIDANCE, /hidden=false.*保留.*不生效/);
+  assert.match(RULE_AUTHORING_GUIDANCE, /hidden=true.*visibilityRule.*必填/);
+});
+
 test("AI rule fill rejects invented definitions and preserves the original draft", () => {
   const { blueprint, ending } = fixture();
   const before = structuredClone(ending.content);

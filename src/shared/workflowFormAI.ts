@@ -115,7 +115,7 @@ function needsChoiceRuleRepair(value: unknown, field: FieldDefinition | undefine
     const result = { ...choice };
     // Omitted rule keys are incomplete AI output, while an explicit optional null is a decision.
     if (["visibilityRule", "unlockRule", "stateEffects"].some((key) => !Object.hasOwn(choice, key))) return null;
-    if (!choice.hidden && choice.visibilityRule === null) delete result.visibilityRule;
+    if (!choice.hidden) delete result.visibilityRule;
     return result;
   });
   return needsFormFillRepair(inspect, field);

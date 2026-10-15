@@ -226,6 +226,14 @@ test("必定触发保留切换前的条件草稿，非生效占位不阻塞详�
   bp = approve(bp, item.id);
   assert.equal(bp.criticalBranches[0].status, "APPROVED");
   assert.deepEqual(bp.criticalBranches[0].content.triggerConditions, ["待确认"]);
+  const inactiveDraft = contentFor(bp, bp.criticalBranches[0]);
+  inactiveDraft.triggerRule = { kind: "narrative", text: "待确认" };
+  (inactiveDraft.choices as Array<Record<string, unknown>>)[0].visibilityRule = { kind: "narrative", text: "待确认" };
+  bp = generated(bp, item.id, { content: inactiveDraft });
+  assert.deepEqual(bp.criticalBranches[0].content.triggerRule, inactiveDraft.triggerRule);
+  assert.deepEqual((bp.criticalBranches[0].content.choices as Array<Record<string, unknown>>)[0].visibilityRule, { kind: "narrative", text: "待确认" });
+  bp = applyWorkflowCommand(bp, { type: "approveEntity", entityId: item.id });
+  assert.equal(bp.criticalBranches[0].status, "APPROVED");
 });
 
 test("旧分支已审批资料保留原文和选项、重新审核且绝不推断触发方式", () => {

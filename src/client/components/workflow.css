@@ -568,3 +568,38 @@
 @media (prefers-reduced-motion:reduce) {
   .workflow-page *,.workflow-page *::before,.workflow-page *::after { animation:none!important; transition:none!important; scroll-behavior:auto!important; }
 }
+
+/* Rules share the workbench's paper form and native keyboard controls. */
+.workflow-rule-catalogs,.workflow-rule-catalog,.workflow-rule,.workflow-rule-effects,.workflow-rule-summary { min-width:0; }
+.workflow-rule-catalogs>.workflow-note { margin-top:0; }
+.workflow-rule-catalog { margin-top:24px; }
+.workflow-rule-catalog>legend,.workflow-rule>legend,.workflow-rule-effects>legend { max-width:100%; overflow-wrap:anywhere; }
+.workflow-rule-catalog>.quiet-button,.workflow-rule-effects>.quiet-button { margin-top:14px; }
+.workflow-rule-owner { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,.7fr) 44px; gap:12px; align-items:end; }
+.workflow-rule-catalogs button,.workflow-rule button,.workflow-rule-effects button { min-height:44px; touch-action:manipulation; }
+.workflow-rule-catalogs .danger-icon-button,.workflow-rule .danger-icon-button,.workflow-rule-effects .danger-icon-button { min-width:44px; }
+.workflow-rule-owner>.danger-icon-button { margin-bottom:3px; }
+.workflow-rule-children { min-width:0; }
+.workflow-rule-child { position:relative; min-width:0; }
+.workflow-rule-child>.danger-icon-button { position:absolute; top:18px; right:5px; }
+.workflow-rule--nested { margin:14px 0; padding:15px 12px; }
+.workflow-rule--nested>legend { padding-right:52px; }
+.workflow-rule--nested .workflow-fields { grid-template-columns:minmax(0,1fr); }
+.workflow-rule .workflow-field--wide { min-width:0; }
+.workflow-rule-evaluation { margin-top:18px; padding-top:14px; border-top:1px solid var(--wf-paper-line); }
+.workflow-rule-evaluation>summary,.workflow-rule-summary>details>summary { min-height:44px; padding-block:10px; color:var(--wf-ink-secondary); cursor:pointer; font-size:12px; line-height:1.7; }
+.workflow-rule-evaluation ul,.workflow-rule-summary ul { padding-left:20px; color:var(--wf-ink-secondary); font-size:13px; line-height:1.8; overflow-wrap:anywhere; }
+.workflow-rule-summary .workflow-code { margin-top:12px; color:var(--wf-ink); background:var(--wf-paper-high); border-color:var(--wf-paper-line); }
+.workflow-rule-sync { margin-top:24px; }
+.workflow-rule-sync>.workflow-link { margin-left:12px; }
+.workflow-rule-undo { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:12px; border:1px solid var(--wf-paper-line); color:var(--wf-ink-secondary); font-size:12px; line-height:1.7; }
+@media (max-width:760px) {
+  .workflow-rule-catalog { padding:14px 10px; }
+  .workflow-rule-catalog .workflow-structured-row { padding:14px 10px; }
+  .workflow-rule { padding:14px 10px; }
+  .workflow-rule--nested { padding:12px 8px; border-right:0; margin-right:0; }
+  .workflow-rule-owner { grid-template-columns:minmax(0,1fr) 44px; gap:12px 8px; }
+  .workflow-rule-owner>.workflow-field:first-child { grid-column:1/-1; }
+  .workflow-rule-sync>.workflow-link { margin:12px 0 0; display:block; }
+  .workflow-rule-evaluation>summary,.workflow-rule-summary>details>summary { font-size:13px; }
+}
