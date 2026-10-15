@@ -2,20 +2,12 @@ import { z } from "zod";
 import type { Blueprint, WorkflowEntity } from "./workflow.js";
 
 const id = z.string().min(1).max(100).regex(/^[a-zA-Z0-9_-]+$/);
+const inventoryOwnerId = z.union([id, z.string().min(10).max(309).startsWith("location:")]);
+export function locationOwnerId(location: string): string { return `location:${location}`; }
 const label = z.string().min(1).max(300);
 const numeric = z.number().finite();
 const numericAttributeSchema = z.object({ key: id, label, min: numeric, max: numeric, initial: numeric }).strict();
 const flagValueSchema = z.union([z.string().max(5000), numeric, z.boolean()]);
-export const ruleCatalogSchema = z.object({
-  playerAttributes: z.array(numericAttributeSchema).max(100),
-  relationshipMetrics: z.array(numericAttributeSchema.extend({ fromId: id, toId: id }).strict()).max(1000),
-  items: z.array(z.object({ id, name: label, description: z.string().max(5000), unique: z.boolean(), consumable: z.boolean(), stackable: z.boolean(), initialOwners: z.array(z.object({ ownerId: id, quantity: z.number().int().positive() }).strict()).max(101) }).strict()).max(500),
-  flags: z.array(z.object({ key: id, label, type: z.enum(["boolean", "number", "string"]), initial: flagValueSchema }).strict()).max(500),
-  events: z.array(z.object({ id, name: label, initial: z.boolean() }).strict()).max(500),
-}).strict();
-export type RuleCatalog = z.infer<typeof ruleCatalogSchema>;
-export function emptyRuleCatalog(): RuleCatalog { return { playerAttributes: [], relationshipMetrics: [], items: [], flags: [], events: [] }; }
-
 export type RuleOperator = "gt" | "gte" | "lt" | "lte" | "eq" | "neq";
 export type RuleCondition =
   | { kind: "always" }
@@ -34,7 +26,7 @@ const recursiveConditionSchema: z.ZodType<RuleCondition> = z.lazy(() => z.discri
   z.object({ kind: z.literal("not"), condition: recursiveConditionSchema }).strict(),
   z.object({ kind: z.literal("attribute"), subjectId: id, key: id, op, value: numeric }).strict(),
   z.object({ kind: z.literal("relationship"), fromId: id, toId: id, key: id, op, value: numeric }).strict(),
-  z.object({ kind: z.literal("item"), ownerId: id, itemId: id, op, value: z.number().int().nonnegative() }).strict(),
+  z.object({ kind: z.literal("item"), ownerId: inventoryOwnerId, itemId: id, op, value: z.number().int().nonnegative() }).strict(),
   z.object({ kind: z.literal("flag"), key: id, op: z.enum(["eq", "neq"]), value: flagValueSchema }).strict(),
   z.object({ kind: z.literal("event"), eventId: id, occurred: z.boolean() }).strict(),
   z.object({ kind: z.literal("narrative"), text: z.string().min(1).max(5000) }).strict(),
@@ -59,11 +51,43 @@ export const conditionSchema: z.ZodType<RuleCondition> = z.preprocess((value, co
   return value;
 }, recursiveConditionSchema);
 
+export const itemAcquisitionPathSchema = z.object({
+  id, name: z.string().max(300), kind: z.enum(["initial", "explore", "questReward", "purchase", "trade", "gift", "craft"]),
+  source: z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("world"), description: z.string().max(5000) }).strict(),
+    z.object({ kind: z.literal("character"), characterId: id }).strict(),
+    z.object({ kind: z.literal("location"), location: z.string().max(300) }).strict(),
+    z.object({ kind: z.literal("craft"), description: z.string().max(5000) }).strict(),
+  ]),
+  recipientId: inventoryOwnerId, quantity: z.number().int().positive(), condition: conditionSchema.nullable(),
+  once: z.boolean(), missable: z.boolean(), eventIds: z.array(id).max(500), notes: z.string().max(5000),
+}).strict();
+export const itemDefinitionSchema = z.object({
+  id, name: z.string().max(300), description: z.string().max(5000), purpose: z.string().max(5000), keyItem: z.boolean(),
+  unique: z.boolean(), consumable: z.boolean(), stackable: z.boolean(), worldQuantity: z.number().int().nonnegative().nullable(),
+  initialOwners: z.array(z.object({ ownerId: id, quantity: z.number().int().positive() }).strict()).max(101),
+  initialLocations: z.array(z.object({ location: z.string().max(300), quantity: z.number().int().positive() }).strict()).max(500),
+  characterLinks: z.array(z.object({ characterId: id, role: z.enum(["holder", "creator", "questGiver", "related"]), notes: z.string().max(5000) }).strict()).max(1000),
+  acquisitionPaths: z.array(itemAcquisitionPathSchema).max(500),
+}).strict();
+export type ItemDefinition = z.infer<typeof itemDefinitionSchema>;
+/** Legacy rule catalogs remain readable only for migration and isolated rule fixtures. */
+const compatibleItemSchema = itemDefinitionSchema.partial({ purpose: true, keyItem: true, worldQuantity: true, initialLocations: true, characterLinks: true, acquisitionPaths: true });
+export const ruleCatalogSchema = z.object({
+  playerAttributes: z.array(numericAttributeSchema).max(100),
+  relationshipMetrics: z.array(numericAttributeSchema.extend({ fromId: id, toId: id }).strict()).max(1000),
+  items: z.array(compatibleItemSchema).max(500),
+  flags: z.array(z.object({ key: id, label, type: z.enum(["boolean", "number", "string"]), initial: flagValueSchema }).strict()).max(500),
+  events: z.array(z.object({ id, name: label, initial: z.boolean() }).strict()).max(500),
+}).strict();
+export type RuleCatalog = z.infer<typeof ruleCatalogSchema>;
+export function emptyRuleCatalog(): RuleCatalog { return { playerAttributes: [], relationshipMetrics: [], items: [], flags: [], events: [] }; }
+
 export const effectSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("attributeDelta"), subjectId: id, key: id, delta: numeric }).strict(),
   z.object({ kind: z.literal("relationshipDelta"), fromId: id, toId: id, key: id, delta: numeric }).strict(),
-  z.object({ kind: z.enum(["grantItem", "consumeItem"]), ownerId: id, itemId: id, quantity: z.number().int().positive() }).strict(),
-  z.object({ kind: z.literal("transferItem"), fromId: id, toId: id, itemId: id, quantity: z.number().int().positive() }).strict(),
+  z.object({ kind: z.enum(["grantItem", "consumeItem"]), ownerId: inventoryOwnerId, itemId: id, quantity: z.number().int().positive(), acquisitionPathId: id.optional() }).strict(),
+  z.object({ kind: z.literal("transferItem"), fromId: inventoryOwnerId, toId: inventoryOwnerId, itemId: id, quantity: z.number().int().positive(), acquisitionPathId: id.optional() }).strict(),
   z.object({ kind: z.literal("setFlag"), key: id, value: flagValueSchema }).strict(),
   z.object({ kind: z.literal("recordEvent"), eventId: id }).strict(),
 ]);
@@ -75,14 +99,16 @@ export interface RuleState {
   inventory: Record<string, Record<string, number>>;
   flags: Record<string, string | number | boolean>;
   events: Record<string, boolean>;
+  consumedItems?: Record<string, number>;
 }
 export interface RuleEvaluation { status: "TRUE" | "FALSE" | "UNKNOWN"; reasons: string[] }
 const ruleStateSchema = z.object({
   attributes: z.record(id, z.record(id, numeric)),
   relationships: z.record(id, z.record(id, z.record(id, numeric))),
-  inventory: z.record(id, z.record(id, z.number().int().nonnegative())),
+  inventory: z.record(inventoryOwnerId, z.record(id, z.number().int().nonnegative())),
   flags: z.record(id, flagValueSchema),
   events: z.record(id, z.boolean()),
+  consumedItems: z.record(id, z.number().int().nonnegative()).optional(),
 }).strict();
 type Character = Pick<WorkflowEntity, "id" | "content">;
 type Attribute = z.infer<typeof numericAttributeSchema>;
@@ -93,6 +119,7 @@ function nested<T>(record: Record<string, Record<string, T>>, key: string): Reco
   let row = own(record, key); if (!row) { row = {}; write(record, key, row); } return row;
 }
 function subjectExists(subjectId: string, characters: readonly Character[]): boolean { return subjectId === "player" || characters.some((character) => character.id === subjectId); }
+function inventoryOwnerExists(ownerId: string, characters: readonly Character[]): boolean { return ownerId.startsWith("location:") && ownerId.length > 9 || subjectExists(ownerId, characters); }
 function characterAttributes(character: Character | undefined): Attribute[] {
   if (!character) return [];
   const parsed = z.array(numericAttributeSchema).max(100).safeParse(character.content.dynamicAttributes ?? []);
@@ -131,12 +158,21 @@ export function validateRuleCatalog(input: unknown, characters: readonly Charact
   }
   errors.push(...duplicateErrors(catalog.items.map((item) => item.id), "道具"));
   for (const item of catalog.items) {
+    if (!item.name.trim()) errors.push(`道具 ${item.id} 名称待补全`);
     errors.push(...duplicateErrors(item.initialOwners.map((owner) => owner.ownerId), `道具 ${item.id} 初始持有人`));
-    if (item.unique && item.initialOwners.reduce((sum, owner) => sum + owner.quantity, 0) > 1) errors.push(`唯一道具 ${item.id} 的初始总量不能超过 1`);
+    const initialTotal = item.initialOwners.reduce((sum, owner) => sum + owner.quantity, 0) + (item.initialLocations ?? []).reduce((sum, location) => sum + location.quantity, 0);
+    if (item.unique && initialTotal > 1) errors.push(`唯一道具 ${item.id} 的初始总量不能超过 1`);
+    if (item.worldQuantity === null) errors.push(`道具 ${item.id} 世界总量待补全`);
+    if (item.worldQuantity !== undefined && item.worldQuantity !== null) {
+      if (item.unique && item.worldQuantity !== 1) errors.push(`唯一道具 ${item.id} 的世界总量必须为 1`);
+      if (initialTotal > item.worldQuantity) errors.push(`道具 ${item.id} 的初始分配超过世界总量`);
+    }
     for (const owner of item.initialOwners) {
       if (!subjectExists(owner.ownerId, characters)) errors.push(`道具 ${item.id} 引用了不存在的持有人 ${owner.ownerId}`);
       if (!item.stackable && owner.quantity > 1) errors.push(`不可堆叠道具 ${item.id} 每个持有人只能拥有 1 件`);
     }
+    errors.push(...duplicateErrors((item.initialLocations ?? []).map((location) => location.location), `道具 ${item.id} 初始地点`));
+    for (const location of item.initialLocations ?? []) if (!item.stackable && location.quantity > 1) errors.push(`不可堆叠道具 ${item.id} 每个地点只能拥有 1 件`);
   }
   errors.push(...duplicateErrors(catalog.flags.map((flag) => flag.key), "Flag"));
   for (const flag of catalog.flags) if (typeof flag.initial !== flag.type) errors.push(`Flag ${flag.key} 初值类型必须是 ${flag.type}`);
@@ -146,7 +182,7 @@ export function validateRuleCatalog(input: unknown, characters: readonly Charact
 
 type NumericLeaf = Extract<RuleCondition, { kind: "attribute" | "relationship" | "item" }>;
 function numericRange(leaf: NumericLeaf, catalog: RuleCatalog, characters: readonly Character[]): { min: number; max: number; integer: boolean } | undefined {
-  if (leaf.kind === "item") { const item = catalog.items.find((entry) => entry.id === leaf.itemId); return item ? { min: 0, max: item.unique || !item.stackable ? 1 : Infinity, integer: true } : undefined; }
+  if (leaf.kind === "item") { const item = catalog.items.find((entry) => entry.id === leaf.itemId); return item ? { min: 0, max: Math.min(item.unique || !item.stackable ? 1 : Infinity, item.worldQuantity ?? Infinity), integer: true } : undefined; }
   const attribute = leaf.kind === "attribute" ? attributeFor(leaf.subjectId, leaf.key, catalog, characters) : metricFor(leaf.fromId, leaf.toId, leaf.key, catalog);
   return attribute ? { min: attribute.min, max: attribute.max, integer: false } : undefined;
 }
@@ -217,7 +253,7 @@ export function validateCondition(input: unknown, catalog: RuleCatalog, characte
         if (!metricFor(condition.fromId, condition.toId, condition.key, catalog)) errors.push(`未定义关系指标 ${condition.fromId} → ${condition.toId} / ${condition.key}`);
         break;
       case "item":
-        if (!subjectExists(condition.ownerId, characters)) errors.push(`道具条件引用了不存在的持有人 ${condition.ownerId}`);
+        if (!inventoryOwnerExists(condition.ownerId, characters)) errors.push(`道具条件引用了不存在的持有人 ${condition.ownerId}`);
         if (!catalog.items.some((item) => item.id === condition.itemId)) errors.push(`未定义道具 ${condition.itemId}`);
         break;
       case "flag": {
@@ -252,10 +288,27 @@ export function validateEffects(input: unknown, catalog: RuleCatalog, characters
       const item = catalog.items.find((entry) => entry.id === effect.itemId);
       if (!item) errors.push(`未定义道具 ${effect.itemId}`);
       const owners = effect.kind === "transferItem" ? [effect.fromId, effect.toId] : [effect.ownerId];
-      for (const owner of owners) if (!subjectExists(owner, characters)) errors.push(`道具效果引用了不存在的主体 ${owner}`);
+      for (const owner of owners) if (!inventoryOwnerExists(owner, characters)) errors.push(`道具效果引用了不存在的主体 ${owner}`);
       if (effect.kind === "consumeItem" && item && !item.consumable) errors.push(`道具 ${item.id} 不可消耗`);
       if (effect.kind === "transferItem" && effect.fromId === effect.toId) errors.push(`道具 ${effect.itemId} 不能转交给同一主体`);
       if (item && (item.unique || !item.stackable) && effect.quantity > 1) errors.push(`道具 ${item.id} 的本次操作数量不能超过 1`);
+      if (item?.worldQuantity !== undefined && item.worldQuantity !== null && effect.quantity > item.worldQuantity) errors.push(`道具 ${item.id} 的本次操作数量超过世界总量`);
+      if (item?.acquisitionPaths !== undefined && effect.kind !== "consumeItem" && !effect.acquisitionPathId) errors.push(`道具 ${item.id} 的获得 / 转交效果必须关联获取路径`);
+      if (effect.acquisitionPathId) {
+        const sourceItem = effect.kind === "consumeItem" ? catalog.items.find((entry) => entry.acquisitionPaths?.some((path) => path.id === effect.acquisitionPathId)) : item;
+        const path = sourceItem?.acquisitionPaths?.find((entry) => entry.id === effect.acquisitionPathId);
+        if (!path) errors.push(`未定义获取路径 ${effect.acquisitionPathId}`);
+        else if (effect.kind !== "consumeItem") {
+          if (path.kind === "initial") errors.push(`开局路径 ${path.id} 通过初始分配生效，不能作为后续获得效果`);
+          if (path.quantity !== effect.quantity) errors.push(`获取路径 ${path.id} 的获取数量与效果不一致`);
+          const recipient = effect.kind === "transferItem" ? effect.toId : effect.ownerId;
+          if (path.recipientId !== recipient) errors.push(`获取路径 ${path.id} 的接收方与效果不一致`);
+          if (path.source.kind === "character" || path.source.kind === "location") {
+            const source = path.source.kind === "character" ? path.source.characterId : locationOwnerId(path.source.location);
+            if (effect.kind !== "transferItem" || effect.fromId !== source) errors.push(`获取路径 ${path.id} 必须使用从 ${source} 转交的效果`);
+          } else if (effect.kind !== "grantItem") errors.push(`获取路径 ${path.id} 的世界 / 制作来源必须使用获得效果`);
+        }
+      }
     }
   }
   return errors;
@@ -305,7 +358,9 @@ export function applyRuleEffects(effects: RuleEffect[], state: RuleState, catalo
   if (errors.length) return { ok: false, errors };
   for (const item of catalog.items) {
     const quantities = Object.values(state.inventory).map((inventory) => own(inventory, item.id) ?? 0);
-    if (item.unique && quantities.reduce((sum, amount) => sum + amount, 0) > 1) errors.push(`唯一道具 ${item.id} 的当前总量不能超过 1`);
+    const total = quantities.reduce((sum, amount) => sum + amount, 0);
+    if (item.unique && total > 1) errors.push(`唯一道具 ${item.id} 的当前总量不能超过 1`);
+    if (typeof item.worldQuantity === "number" && total + (own(state.consumedItems, item.id) ?? 0) > item.worldQuantity) errors.push(`道具 ${item.id} 的当前持有与已消耗总量超过世界总量`);
     if (!item.stackable && quantities.some((amount) => amount > 1)) errors.push(`不可堆叠道具 ${item.id} 的当前持有量不能超过 1`);
   }
   if (errors.length) return { ok: false, errors };
@@ -330,6 +385,10 @@ export function applyRuleEffects(effects: RuleEffect[], state: RuleState, catalo
       if (effect.kind === "consumeItem" || effect.kind === "transferItem") {
         if (available < effect.quantity) return { ok: false, errors: [`主体 ${source} 持有的 ${item.id} 数量不足`] };
         setQuantity(source, item.id, available - effect.quantity);
+        if (effect.kind === "consumeItem" && item.worldQuantity !== undefined) {
+          result.consumedItems ??= {};
+          write(result.consumedItems, item.id, (own(result.consumedItems, item.id) ?? 0) + effect.quantity);
+        }
       }
       if (effect.kind === "grantItem" || effect.kind === "transferItem") {
         const target = effect.kind === "transferItem" ? effect.toId : effect.ownerId;
@@ -338,6 +397,7 @@ export function applyRuleEffects(effects: RuleEffect[], state: RuleState, catalo
         setQuantity(target, item.id, amount);
         const total = Object.values(result.inventory).reduce((sum, inventory) => sum + (own(inventory, item.id) ?? 0), 0);
         if (item.unique && total > 1) return { ok: false, errors: [`唯一道具 ${item.id} 的总量不能超过 1`] };
+        if (typeof item.worldQuantity === "number" && total + (own(result.consumedItems, item.id) ?? 0) > item.worldQuantity) return { ok: false, errors: [`道具 ${item.id} 的持有与已消耗总量超过世界总量`] };
       }
     }
   }
@@ -354,33 +414,38 @@ export function conditionReferenceIds(condition: unknown): string[] {
     else if (row.kind === "relationship") ids.push(row.fromId, row.toId);
     else if (row.kind === "item") ids.push(row.ownerId);
   };
-  visit(parsed.data); return [...new Set(ids.filter((value) => value !== "player"))];
+  visit(parsed.data); return [...new Set(ids.filter((value) => value !== "player" && !value.startsWith("location:")))];
 }
 export function effectReferenceIds(effects: unknown): string[] {
   const parsed = effectsSchema.safeParse(effects); if (!parsed.success) return [];
-  return [...new Set(parsed.data.flatMap((effect) => effect.kind === "attributeDelta" ? [effect.subjectId] : effect.kind === "relationshipDelta" || effect.kind === "transferItem" ? [effect.fromId, effect.toId] : effect.kind === "grantItem" || effect.kind === "consumeItem" ? [effect.ownerId] : []).filter((value) => value !== "player"))];
+  return [...new Set(parsed.data.flatMap((effect) => effect.kind === "attributeDelta" ? [effect.subjectId] : effect.kind === "relationshipDelta" || effect.kind === "transferItem" ? [effect.fromId, effect.toId] : effect.kind === "grantItem" || effect.kind === "consumeItem" ? [effect.ownerId] : []).filter((value) => value !== "player" && !value.startsWith("location:")))];
 }
 export function ruleCatalogReferenceIds(input: unknown): string[] {
-  const parsed = ruleCatalogSchema.safeParse(input); if (!parsed.success) return [];
+  const parsed = ruleCatalogSchema.safeParse(input && typeof input === "object" ? { ...input, items: "items" in input ? input.items : [] } : input); if (!parsed.success) return [];
   const catalog = parsed.data;
   return [...new Set([...catalog.relationshipMetrics.flatMap((metric) => [metric.fromId, metric.toId]), ...catalog.items.flatMap((item) => item.initialOwners.map((owner) => owner.ownerId))].filter((value) => value !== "player"))];
 }
-export function getRuleCatalog(blueprint: Pick<Blueprint, "relationships">): RuleCatalog {
-  const parsed = ruleCatalogSchema.safeParse(blueprint.relationships?.content.ruleCatalog);
+export function getRuleCatalog(blueprint: Pick<Blueprint, "relationships"> & { itemCatalog?: { content: Record<string, unknown> } | null }): RuleCatalog {
+  const base = blueprint.relationships?.content.ruleCatalog;
+  const canonical = Object.hasOwn(blueprint, "itemCatalog");
+  const items = canonical ? z.array(itemDefinitionSchema).max(500).safeParse(blueprint.itemCatalog?.content.items ?? []).data ?? [] : base && typeof base === "object" && "items" in base ? base.items : [];
+  const parsed = ruleCatalogSchema.safeParse({ ...(base && typeof base === "object" ? base : emptyRuleCatalog()), items });
   return parsed.success ? parsed.data : emptyRuleCatalog();
 }
 /** Only the stage-two catalog and character definitions establish the canonical baseline. */
-export function buildInitialRuleState(blueprint: Pick<Blueprint, "relationships" | "characters"> & Partial<Pick<Blueprint, "workflowState">>): RuleState {
+export function buildInitialRuleState(blueprint: Pick<Blueprint, "relationships" | "characters"> & Partial<Pick<Blueprint, "workflowState">> & { itemCatalog?: { content: Record<string, unknown> } | null }): RuleState {
   const state: RuleState = { attributes: {}, relationships: {}, inventory: {}, flags: {}, events: {} };
   const catalog = getRuleCatalog(blueprint);
   const plans = blueprint.workflowState?.outlinePlans.filter((plan) => plan.stageId === "characters");
-  const enabled = plans?.length ? new Set(plans.flatMap((plan) => plan.items.filter((item) => item.enabled).map((item) => item.id))) : null;
-  const characters = blueprint.characters.filter((character) => !enabled || (enabled.has(character.id) && character.status === "APPROVED"));
+  const enabled = plans?.some((plan) => plan.items.length) ? new Set(plans.flatMap((plan) => plan.items.filter((item) => item.enabled).map((item) => item.id))) : null;
+  const formal = Object.hasOwn(blueprint, "itemCatalog");
+  const characters = blueprint.characters.filter((character) => (!formal && !enabled || character.status === "APPROVED") && (!enabled || enabled.has(character.id)));
   for (const attribute of catalog.playerAttributes) write(nested(state.attributes, "player"), attribute.key, attribute.initial);
   for (const character of characters) for (const attribute of characterAttributes(character)) write(nested(state.attributes, character.id), attribute.key, attribute.initial);
   for (const metric of catalog.relationshipMetrics) if (subjectExists(metric.fromId, characters) && subjectExists(metric.toId, characters)) write(nested(nested(state.relationships, metric.fromId), metric.toId), metric.key, metric.initial);
-  for (const ownerId of ["player", ...characters.map((character) => character.id)]) {
-    for (const item of catalog.items) write(nested(state.inventory, ownerId), item.id, item.initialOwners.find((owner) => owner.ownerId === ownerId)?.quantity ?? 0);
+  const locations = [...new Set(catalog.items.flatMap((item) => item.initialLocations?.map((location) => location.location) ?? []))];
+  for (const ownerId of ["player", ...characters.map((character) => character.id), ...locations.map(locationOwnerId)]) {
+    for (const item of catalog.items) write(nested(state.inventory, ownerId), item.id, ownerId.startsWith("location:") ? item.initialLocations?.find((location) => locationOwnerId(location.location) === ownerId)?.quantity ?? 0 : item.initialOwners.find((owner) => owner.ownerId === ownerId)?.quantity ?? 0);
   }
   for (const flag of catalog.flags) write(state.flags, flag.key, flag.initial);
   for (const event of catalog.events) write(state.events, event.id, event.initial);
