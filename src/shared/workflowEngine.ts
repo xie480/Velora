@@ -372,7 +372,12 @@ const outlineResultSchema = z.object({ items: z.array(generatedOutlineItemSchema
 const generatedAdditionSchema = z.object({ outlineId: z.string().min(1).max(100).regex(/^[a-zA-Z0-9_-]+$/), ...generatedOutlineItemSchema.extend({ source: z.literal("AI") }).shape }).strict();
 const reviewResultSchema = z.object({ issues: z.array(reviewIssueSchema.omit({ id: true })).max(1000) }).strict();
 function entityResultSchema(kind: EntityKind): z.ZodType {
-  return z.object({ content: contentSchemas[kind], additionSuggestions: z.array(generatedAdditionSchema).max(30).optional() }).strict();
+  // Draft defaults must not turn omissions in a full AI replacement into silent content deletion.
+  const draftShape = contentSchemas[kind].shape as Record<string, z.ZodType>;
+  const generatedContent = z.object(Object.fromEntries(Object.entries(draftShape).map(([key, schema]) => [
+    key, schema instanceof z.ZodDefault ? schema.unwrap() as z.ZodType : schema,
+  ]))).strict();
+  return z.object({ content: generatedContent, additionSuggestions: z.array(generatedAdditionSchema).max(30).optional() }).strict();
 }
 export function getGenerationTarget(blueprint: Blueprint, targetId: string): { kind: "outline" | "entity" | "review"; schema: z.ZodType; context: unknown; prompt: string } {
   const plan = blueprint.workflowState.outlinePlans.find((row) => row.id === targetId);
@@ -443,7 +448,9 @@ export function completeGeneration(input: Blueprint, targetId: string, result: u
     validateOutline(blueprint, plan); touch(blueprint, plan.stageId);
   } else {
     const row = findEntity(blueprint, targetId);
-    const parsed = entityResultSchema(row.kind).parse(result) as { content: Content; additionSuggestions?: z.infer<typeof generatedAdditionSchema>[] };
+    const validation = entityResultSchema(row.kind).safeParse(result);
+    if (!validation.success) throw new WorkflowError("AI 生成内容不完整或字段无效，请按当前 Schema 返回完整内容。");
+    const parsed = validation.data as { content: Content; additionSuggestions?: z.infer<typeof generatedAdditionSchema>[] };
     if ((row.kind === "volume" && parsed.content.volumeNumber !== row.content.volumeNumber) || (row.kind === "chapter" && parsed.content.chapterNumber !== row.content.chapterNumber)) throw new WorkflowError("AI 输出不得改变固定卷章结构");
     row.content = parsed.content as WorkflowEntity["content"];
     if (row.kind === "storyBible") {

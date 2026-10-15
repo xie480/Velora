@@ -7,6 +7,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import {
+  blueprintForExchange,
   MAX_IMPORT_BYTES,
   previewImport,
   workflowCommandSchema,
@@ -242,7 +243,7 @@ export function createWorkflowRoutes(requestOutput: GenerationRequester = reques
 
   routes.get("/export", (context) => {
     context.header("Content-Disposition", "attachment; filename=game-blueprint.json");
-    return context.json(getWorkingBlueprint().blueprint);
+    return context.json(blueprintForExchange(getWorkingBlueprint().blueprint));
   });
 
   routes.post("/versions", async (context) => {

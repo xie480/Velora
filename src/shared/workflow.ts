@@ -53,6 +53,9 @@ const shortText = z.string().max(300);
 const prose = z.string().max(30_000);
 const idSchema = z.string().min(1).max(100).regex(/^[a-zA-Z0-9_-]+$/);
 const idList = z.array(idSchema).max(500);
+const entityCollectionLimits = { characters: 100, endings: 100, volumes: 30, chapters: 500, chapterCharacterPlans: 500, criticalBranches: 5000, gameSystems: 100 } as const;
+// Derived caches may include every entity; the three singleton entities are Bible, relationships and initial world.
+const dependencyIdList = z.array(idSchema).max(3 + Object.values(entityCollectionLimits).reduce((sum, limit) => sum + limit, 0));
 const textList = z.array(z.string().min(1).max(5000)).max(500);
 const attributeSchema = z.object({ key: idSchema, label: shortText, min: z.number(), max: z.number(), initial: z.number() }).strict().refine((value) => value.min <= value.initial && value.initial <= value.max, "属性初始值必须位于 min / max 之间");
 const relationshipSchema = z.object({ fromCharacterId: idSchema, toCharacterId: idSchema, relationship: prose, initialValue: z.number().optional() }).strict();
@@ -126,14 +129,14 @@ export function missingRequiredStoryInputFields(input: StoryInput): FieldDefinit
   });
 }
 
-export const entitySchema = z.object({ id: idSchema, kind: z.enum(entityKinds), parentId: idSchema.nullable(), name: shortText.min(1), status: z.enum(approvalStatuses), source: z.enum(["USER", "AI"]), userModified: z.boolean(), revision: z.number().int().min(0), dependencies: idList, reviewReasons: textList, content: z.record(z.string(), z.json()) }).strict().superRefine((value, context) => {
+export const entitySchema = z.object({ id: idSchema, kind: z.enum(entityKinds), parentId: idSchema.nullable(), name: shortText.min(1), status: z.enum(approvalStatuses), source: z.enum(["USER", "AI"]), userModified: z.boolean(), revision: z.number().int().min(0), dependencies: dependencyIdList, reviewReasons: textList, content: z.record(z.string(), z.json()) }).strict().superRefine((value, context) => {
   const result = contentSchemas[value.kind].safeParse(value.content);
   if (!result.success) for (const issue of result.error.issues) context.addIssue({ code: "custom", path: ["content", ...issue.path], message: issue.message });
 });
 export type WorkflowEntity = z.infer<typeof entitySchema>;
 export const outlineItemSchema = z.object({ id: idSchema, name: shortText.min(1), kind: z.enum(["character", "ending", "criticalBranch", "gameSystem"]), source: z.enum(["USER", "AI"]), purpose: z.string().max(31_000), required: z.boolean(), enabled: z.boolean(), relatedIds: idList, userModified: z.boolean() }).strict();
 export type OutlineItem = z.infer<typeof outlineItemSchema>;
-export const outlinePlanSchema = z.object({ id: idSchema, stageId: z.enum(stageIds), type: z.literal("AI_PLANNED"), parentId: idSchema.nullable(), name: shortText, status: z.enum(approvalStatuses), revision: z.number().int().min(0), userModified: z.boolean(), reviewReasons: textList, items: z.array(outlineItemSchema).max(100), dependencies: idList }).strict();
+export const outlinePlanSchema = z.object({ id: idSchema, stageId: z.enum(stageIds), type: z.literal("AI_PLANNED"), parentId: idSchema.nullable(), name: shortText, status: z.enum(approvalStatuses), revision: z.number().int().min(0), userModified: z.boolean(), reviewReasons: textList, items: z.array(outlineItemSchema).max(100), dependencies: dependencyIdList }).strict();
 export type OutlinePlan = z.infer<typeof outlinePlanSchema>;
 export const additionSuggestionSchema = z.object({ id: idSchema, outlineId: idSchema, item: outlineItemSchema, status: z.enum(["PENDING_REVIEW", "APPROVED", "REJECTED"]) }).strict();
 export type AdditionSuggestion = z.infer<typeof additionSuggestionSchema>;
@@ -146,7 +149,7 @@ export const blueprintSchema = z.object({
   metadata: z.object({ id: idSchema, title: shortText, createdAt: z.string(), updatedAt: z.string(), parentVersion: z.number().int().min(1).nullable(), description: prose, userNote: prose }).strict(),
   storyInput: storyInputSchema,
   workflowState: z.object({ currentStage: z.enum(stageIds), selectedObjectId: idSchema.nullable(), contentRevision: z.number().int().min(0), stageConfirmations: z.object(Object.fromEntries(stageIds.map((id) => [id, z.boolean()])) as Record<StageId, z.ZodBoolean>).strict(), outlinePlans: z.array(outlinePlanSchema).max(503), additionSuggestions: z.array(additionSuggestionSchema).max(1000).default([]), review: reviewSchema, activeGeneration: generationSchema.nullable(), generationError: prose.nullable().default(null) }).strict(),
-  storyBible: entitySchema, characters: z.array(entitySchema).max(100), relationships: entitySchema.nullable(), endings: z.array(entitySchema).max(100), volumes: z.array(entitySchema).max(30), chapters: z.array(entitySchema).max(500), chapterCharacterPlans: z.array(entitySchema).max(500), criticalBranches: z.array(entitySchema).max(5000), gameSystems: z.array(entitySchema).max(100), initialWorldState: entitySchema.nullable(),
+  storyBible: entitySchema, characters: z.array(entitySchema).max(entityCollectionLimits.characters), relationships: entitySchema.nullable(), endings: z.array(entitySchema).max(entityCollectionLimits.endings), volumes: z.array(entitySchema).max(entityCollectionLimits.volumes), chapters: z.array(entitySchema).max(entityCollectionLimits.chapters), chapterCharacterPlans: z.array(entitySchema).max(entityCollectionLimits.chapterCharacterPlans), criticalBranches: z.array(entitySchema).max(entityCollectionLimits.criticalBranches), gameSystems: z.array(entitySchema).max(entityCollectionLimits.gameSystems), initialWorldState: entitySchema.nullable(),
 }).strict();
 export type Blueprint = z.infer<typeof blueprintSchema>;
 export const workflowCommandSchema = z.discriminatedUnion("type", [
@@ -283,7 +286,17 @@ function normalizeCurrentBlueprint(blueprint: Blueprint): Blueprint {
     if (blueprint.workflowState.review.status !== "DRAFT") blueprint.workflowState.review.status = "NEEDS_REVIEW";
     blueprint.workflowState.review.basedOnContentRevision = null;
   }
+  // Portable documents omit every rebuildable dependency cache. Preserve nonempty imported
+  // caches until structural validation so invalid references are still rejected, not repaired.
+  if (![...allEntities(blueprint), ...blueprint.workflowState.outlinePlans].some((row) => row.dependencies.length)) rebuildBlueprintDependencies(blueprint);
   return blueprint;
+}
+
+/** Storage and JSON exchange keep authored data, not the quadratic derived dependency cache. */
+export function blueprintForExchange(blueprint: Blueprint): Blueprint {
+  const portable = structuredClone(blueprint);
+  for (const row of [...allEntities(portable), ...portable.workflowState.outlinePlans]) row.dependencies = [];
+  return portable;
 }
 function unknownFields(schema: z.ZodType, value: unknown, path = ""): string[] {
   const parsed = schema.safeParse(value);

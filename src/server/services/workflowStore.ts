@@ -3,7 +3,7 @@
  * Every mutation uses compare-and-swap; a stale browser or model response cannot overwrite newer work.
  */
 import { sqlite } from "../db/index.js";
-import { blueprintSchema, MAX_IMPORT_BYTES, migrateBlueprint } from "../../shared/workflow.js";
+import { blueprintForExchange, blueprintSchema, MAX_IMPORT_BYTES, migrateBlueprint } from "../../shared/workflow.js";
 import type { Blueprint, VersionSnapshot, VersionSummary, WorkflowResponse } from "../../shared/workflow.js";
 import { createBlueprint } from "../../shared/workflowEngine.js";
 
@@ -43,7 +43,7 @@ function parseStoredBlueprint(value: string): Blueprint {
 function serializeBlueprint(blueprint: Blueprint): string {
   const validated = blueprintSchema.safeParse(blueprint);
   if (!validated.success) throw new WorkflowStoreError("Blueprint 数据未通过 Schema 校验，未覆盖本地数据。");
-  const json = JSON.stringify(validated.data);
+  const json = JSON.stringify(blueprintForExchange(validated.data));
   if (Buffer.byteLength(json, "utf8") > MAX_IMPORT_BYTES) {
     throw new WorkflowStoreError("Blueprint 超过 5 MiB 保存限制，请缩减内容后重试。", 413, "PAYLOAD_TOO_LARGE");
   }
@@ -127,7 +127,7 @@ export function createBlueprintVersion(
     snapshot.metadata.updatedAt = new Date(now).toISOString();
     const json = serializeBlueprint(snapshot);
     sqlite.prepare(`INSERT INTO workflow_versions (version, parent_version, created_at, description, user_note, finalized, workflow_state_json, blueprint_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(version, parentVersion, now, description, userNote, finalized ? 1 : 0, JSON.stringify(snapshot.workflowState), json);
+      .run(version, parentVersion, now, description, userNote, finalized ? 1 : 0, JSON.stringify(blueprintForExchange(snapshot).workflowState), json);
     // The next working snapshot derives from this newly created version; restoring changes this parent explicitly.
     const working = structuredClone(snapshot);
     working.metadata.parentVersion = version;
