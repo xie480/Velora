@@ -15,7 +15,6 @@ import {
   Search,
   ShieldCheck,
   SlidersHorizontal,
-  Sparkles,
   Trash2,
   Unplug,
   X,
@@ -27,6 +26,7 @@ import type {
   ProviderModels,
   ProviderType,
 } from "../../shared/providers";
+import "./provider-theatre.css";
 
 type ModelTier = keyof ProviderModels;
 
@@ -133,7 +133,7 @@ function TextField({
   );
 }
 
-export function ProviderSettings() {
+export function ProviderSettings({ active = true }: { active?: boolean }) {
   const [profiles, setProfiles] = useState<ProviderProfile[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState<ProviderProfileDraft>(emptyDraft("openai_compatible", 1));
@@ -148,16 +148,20 @@ export function ProviderSettings() {
   const [notice, setNotice] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+  const editorRef = useRef<HTMLElement>(null);
   const confirmationRef = useRef<HTMLElement>(null);
   const modelPickerRef = useRef<HTMLElement>(null);
   const modelSearchRef = useRef<HTMLInputElement>(null);
   const callbackProfileId = useRef<string | null>(null);
   const callbackMessage = useRef<ReturnType<typeof authMessage>>(null);
+  const activeRef = useRef(active);
+  activeRef.current = active;
 
   const selectedProfile = useMemo(
     () => profiles.find((profile) => profile.id === selectedId) ?? null,
     [profiles, selectedId],
   );
+  const activeProfile = profiles.find((profile) => profile.isActive);
   const hasUnsavedProfile = selectedId === null;
   const canFetchModels = draft.providerType !== "chatgpt_plan"
     || Boolean(selectedId && selectedProfile?.chatgpt.planUsageAuthorized);
@@ -198,14 +202,33 @@ export function ProviderSettings() {
     const params = new URLSearchParams(window.location.search);
     callbackProfileId.current = params.get("profile");
     callbackMessage.current = authMessage(params.get("chatgpt_auth"));
-    if (params.has("view") || params.has("profile") || params.has("chatgpt_auth")) {
-      window.history.replaceState({}, "", `${window.location.pathname}${window.location.hash}`);
+    if (params.has("profile") || params.has("chatgpt_auth")) {
+      params.delete("profile");
+      params.delete("chatgpt_auth");
+      const query = params.toString();
+      window.history.replaceState(window.history.state, "", `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`);
     }
     void loadProfiles();
   }, []);
 
   useEffect(() => {
-    if (!confirmDelete && !confirmDisconnect) return;
+    if (!active || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const transition = editorRef.current?.animate(
+      [{ opacity: 0.4, transform: "translateY(16px)" }, { opacity: 1, transform: "translateY(0)" }],
+      { duration: 280, easing: "cubic-bezier(.22,.68,.2,1)" },
+    );
+    return () => transition?.cancel();
+  }, [active, selectedId]);
+
+  useEffect(() => {
+    if (active) return;
+    setModelPickerTier(null);
+    setConfirmDelete(false);
+    setConfirmDisconnect(false);
+  }, [active]);
+
+  useEffect(() => {
+    if (!active || (!confirmDelete && !confirmDisconnect)) return;
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -234,12 +257,12 @@ export function ProviderSettings() {
     return () => {
       document.body.style.overflow = previousOverflow;
       document.removeEventListener("keydown", handleKeyDown);
-      previousFocus?.focus();
+      if (activeRef.current && previousFocus?.isConnected) previousFocus.focus();
     };
-  }, [confirmDelete, confirmDisconnect]);
+  }, [active, confirmDelete, confirmDisconnect]);
 
   useEffect(() => {
-    if (!modelPickerTier) return;
+    if (!active || !modelPickerTier) return;
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -267,9 +290,9 @@ export function ProviderSettings() {
     return () => {
       document.body.style.overflow = previousOverflow;
       document.removeEventListener("keydown", handleKeyDown);
-      previousFocus?.focus();
+      if (activeRef.current && previousFocus?.isConnected) previousFocus.focus();
     };
-  }, [modelPickerTier]);
+  }, [active, modelPickerTier]);
 
   function startNew(providerType: ProviderType) {
     setSelectedId(null);
@@ -418,7 +441,7 @@ export function ProviderSettings() {
 
       if (!result.models.length) throw new Error("服务已响应，但模型目录中没有可用模型。");
       setModelCatalog(result.models);
-      setModelPickerTier(targetTier);
+      if (activeRef.current) setModelPickerTier(targetTier);
       setModelSearch("");
       setNotice({
         kind: "success",
@@ -467,43 +490,36 @@ export function ProviderSettings() {
   const hasPlanUsage = Boolean(selectedProfile?.chatgpt.planUsageAuthorized);
 
   return (
-    <div className="page-content provider-page">
+    <div className="page-content provider-page provider-theatre">
       <section className="provider-hero">
         <div className="provider-hero__content">
-          <span className="provider-hero__eyebrow"><span /> MODEL ROUTING / LOCAL VAULT</span>
-          <h1>模型与 API 设置</h1>
-          <p>为不同创作场景保存独立模型预设。配置仅存放在本机 SQLite，服务凭据由本机 API 管理。</p>
+          <span className="provider-hero__eyebrow">BACKSTAGE <span aria-hidden="true">/</span> 模型与 API 设置</span>
+          <h1>创作幕后<span>让想象，<br />找到回应。</span></h1>
+          <p>选择与你共同推演故事的模型。为灵感整理、日常编排与长篇推演，安排各自的创作搭档。</p>
           <div className="provider-hero__metrics">
             <span><strong>{profiles.length.toString().padStart(2, "0")}</strong> 个配置预设</span>
-            <i />
-            <span>{profiles.some((profile) => profile.isActive) ? "已选择当前服务" : "尚未激活服务"}</span>
+            <span><ShieldCheck size={15} aria-hidden="true" />仅保存在此设备</span>
           </div>
         </div>
-        <div className="provider-hero__graphic" aria-hidden="true">
-          <div className="provider-hero__ring provider-hero__ring--outer" />
-          <div className="provider-hero__ring provider-hero__ring--inner" />
-          <div className="provider-hero__core"><Sparkles size={24} /></div>
-          <span className="provider-hero__orbit-dot provider-hero__orbit-dot--one" />
-          <span className="provider-hero__orbit-dot provider-hero__orbit-dot--two" />
-          <svg viewBox="0 0 290 190" fill="none">
-            <path d="M18 95H89C116 95 116 43 145 43S174 147 202 147h70" />
-            <path d="M18 95H89C116 95 116 147 145 147S174 43 202 43h70" />
-            {[18, 89, 145, 202, 272].map((x, index) => (
-              <g key={`${x}-${index}`} className={`provider-hero__node provider-hero__node--${index}`}>
-                <circle cx={x} cy={index === 1 || index === 3 ? 43 : index === 2 ? 95 : 147} r="7" />
-                <circle cx={x} cy={index === 1 || index === 3 ? 43 : index === 2 ? 95 : 147} r="16" />
-              </g>
+        <div className="provider-cast-sheet">
+          <span className="provider-cast-sheet__eyebrow">当前创作搭档 <ArrowDownRight size={19} aria-hidden="true" /></span>
+          <strong className="provider-cast-sheet__name">{loading ? "正在读取配置…" : activeProfile?.name || "等待你的选择"}</strong>
+          <p>{activeProfile ? typeLabel(activeProfile.providerType) : "添加服务并设为当前配置，让下一次创作有迹可循。"}</p>
+          <div className="provider-cast-sheet__models">
+            {modelTiers.map((tier, index) => (
+              <div key={tier.key}>
+                <span>0{index + 1} <span>{tier.label}</span></span>
+                <strong>{activeProfile?.models[tier.key] || "尚未选择"}</strong>
+              </div>
             ))}
-          </svg>
-          <span className="provider-hero__graphic-label">ROUTING / PROFILE 01</span>
+          </div>
         </div>
-        <div className="provider-hero__index">02 <span>/</span> 07</div>
       </section>
 
       <div className="provider-settings-layout">
         <aside className="profile-rail" aria-label="API 配置预设">
           <div className="profile-rail__heading">
-            <div><span className="eyebrow">YOUR CONNECTIONS</span><h2>配置预设</h2></div>
+            <div><span className="eyebrow">THE CAST</span><h2>你的模型阵容</h2></div>
             <span className="profile-rail__count">{profiles.length.toString().padStart(2, "0")}</span>
           </div>
           <div className="profile-rail__actions">
@@ -517,47 +533,48 @@ export function ProviderSettings() {
           <div className="profile-list" aria-live="polite">
             {loading ? (
               <div className="profile-list__loading"><span className="loading-sweep" />正在读取本机配置</div>
-            ) : profiles.length ? profiles.map((profile) => (
+            ) : profiles.length ? profiles.map((profile, index) => (
               <button
                 className={`profile-item ${selectedId === profile.id ? "profile-item--selected" : ""}`}
                 key={profile.id}
+                style={{ "--profile-order": Math.min(index, 6) } as CSSProperties}
                 type="button"
                 onClick={() => selectProfile(profile)}
                 aria-pressed={selectedId === profile.id}
               >
                 <span className={`profile-item__icon ${profile.providerType === "chatgpt_plan" ? "profile-item__icon--chatgpt" : ""}`}>
-                  {profile.providerType === "chatgpt_plan" ? <KeyRound size={16} /> : <CloudCog size={16} />}
+                  {profile.providerType === "chatgpt_plan" ? <KeyRound size={16} aria-hidden="true" /> : <CloudCog size={16} aria-hidden="true" />}
                 </span>
                 <span className="profile-item__copy">
                   <strong>{profile.name}</strong>
                   <small>{typeLabel(profile.providerType)}</small>
                   <ProfileStatus profile={profile} />
                 </span>
-                {profile.isActive && <span className="profile-item__active" aria-label="当前配置"><Check size={13} /></span>}
+                {profile.isActive && <span className="profile-item__active" aria-label="当前配置"><Check size={13} aria-hidden="true" /></span>}
                 <ArrowRight className="profile-item__arrow" size={14} aria-hidden="true" />
               </button>
             )) : (
               <div className="profile-empty">
-                <span><SlidersHorizontal size={18} /></span>
+                <span><SlidersHorizontal size={18} aria-hidden="true" /></span>
                 <strong>还没有连接配置</strong>
                 <small>添加中转站或 ChatGPT 账号开始设置。</small>
               </div>
             )}
           </div>
-          <div className="profile-rail__footnote"><ShieldCheck size={14} />仅此设备可访问</div>
+          <div className="profile-rail__footnote"><ShieldCheck size={14} aria-hidden="true" />仅此设备可访问</div>
         </aside>
 
-        <section className="profile-editor" aria-labelledby="profile-editor-title">
+        <section className="profile-editor" ref={editorRef} aria-labelledby="profile-editor-title">
           <div className="profile-editor__topline">
             <div>
-              <span className="eyebrow">PROVIDER PROFILE</span>
+              <span className="eyebrow">{hasUnsavedProfile ? "A NEW COLLABORATOR / 新的连接" : "CONNECTION NOTES / 连接手记"}</span>
               <h2 id="profile-editor-title">{hasUnsavedProfile ? "创建配置预设" : draft.name || "配置预设"}</h2>
             </div>
             {selectedProfile?.isActive ? (
-              <span className="active-chip"><CheckCircle2 size={14} />当前使用</span>
+              <span className="active-chip"><CheckCircle2 size={14} aria-hidden="true" />当前使用</span>
             ) : selectedProfile ? (
               <button className="activate-button" type="button" onClick={() => void activateProfile()}>
-                设为当前<ArrowRight size={14} />
+                设为当前<ArrowRight size={14} aria-hidden="true" />
               </button>
             ) : (
               <span className="draft-chip">未保存</span>
@@ -567,10 +584,12 @@ export function ProviderSettings() {
           <div className="settings-section">
             <div className="settings-section__heading">
               <span className="settings-section__step">01</span>
-              <div><h3>服务类型</h3><p>选择这组模型使用的授权方式</p></div>
+              <div><h3>从一次连接开始</h3><p>为这组模型命名，并选择服务类型与授权方式。</p></div>
             </div>
             <TextField
               label="配置名称"
+              name="provider-name"
+              autoComplete="off"
               value={draft.name}
               placeholder="例如：叙事创作主力模型"
               maxLength={80}
@@ -584,9 +603,9 @@ export function ProviderSettings() {
                 onClick={() => updateDraft({ providerType: "openai_compatible", baseUrl: "", apiKey: "", clearApiKey: false })}
                 aria-pressed={draft.providerType === "openai_compatible"}
               >
-                <span className="provider-choice__icon"><CloudCog size={18} /></span>
+                <span className="provider-choice__icon"><CloudCog size={18} aria-hidden="true" /></span>
                 <span><strong>OpenAI 兼容中转</strong><small>填写端点与 API Key</small></span>
-                {draft.providerType === "openai_compatible" && <CheckCircle2 size={16} className="provider-choice__check" />}
+                {draft.providerType === "openai_compatible" && <CheckCircle2 size={16} className="provider-choice__check" aria-hidden="true" />}
               </button>
               <button
                 type="button"
@@ -595,24 +614,26 @@ export function ProviderSettings() {
                 onClick={() => updateDraft({ providerType: "chatgpt_plan", baseUrl: "", apiKey: "", clearApiKey: false })}
                 aria-pressed={draft.providerType === "chatgpt_plan"}
               >
-                <span className="provider-choice__icon"><KeyRound size={18} /></span>
+                <span className="provider-choice__icon"><KeyRound size={18} aria-hidden="true" /></span>
                 <span><strong>ChatGPT 账号</strong><small>登录并授权计划额度</small></span>
-                {draft.providerType === "chatgpt_plan" && <CheckCircle2 size={16} className="provider-choice__check" />}
+                {draft.providerType === "chatgpt_plan" && <CheckCircle2 size={16} className="provider-choice__check" aria-hidden="true" />}
               </button>
             </div>
-            {selectedProfile && <p className="settings-lock-note"><ShieldCheck size={13} />已保存预设的服务类型固定；如需另一种服务，请新增独立预设。</p>}
+            {selectedProfile && <p className="settings-lock-note"><ShieldCheck size={13} aria-hidden="true" />已保存预设的服务类型固定；如需另一种服务，请新增独立预设。</p>}
           </div>
 
           {draft.providerType === "openai_compatible" ? (
-            <div className="settings-section">
+            <div className="settings-section settings-connection-section" key="openai-compatible">
               <div className="settings-section__heading">
                 <span className="settings-section__step">02</span>
                 <div><h3>中转站连接</h3><p>请求由本机服务发送至此端点</p></div>
-                <span className="settings-section__glyph"><CloudCog size={16} /></span>
+                <span className="settings-section__glyph"><CloudCog size={16} aria-hidden="true" /></span>
               </div>
               <div className="settings-fields-grid">
                 <TextField
                   label="API Base URL"
+                  name="provider-base-url"
+                  type="url"
                   value={draft.baseUrl}
                   placeholder="https://api.example.com/v1"
                   autoComplete="url"
@@ -624,6 +645,7 @@ export function ProviderSettings() {
                   <label className="settings-field__label" htmlFor="provider-api-key">API Key</label>
                   <input
                     id="provider-api-key"
+                    name="provider-api-key"
                     type="password"
                     value={draft.apiKey}
                     placeholder={selectedProfile?.hasApiKey ? "已保存，留空则保持不变" : "粘贴服务商提供的密钥"}
@@ -644,14 +666,14 @@ export function ProviderSettings() {
               </div>
             </div>
           ) : (
-            <div className="settings-section chatgpt-section">
+            <div className="settings-section settings-connection-section chatgpt-section" key="chatgpt-plan">
               <div className="settings-section__heading">
                 <span className="settings-section__step">02</span>
                 <div><h3>ChatGPT 账号授权</h3><p>使用系统浏览器完成本机 OAuth 登录</p></div>
-                <span className="settings-section__glyph settings-section__glyph--violet"><KeyRound size={16} /></span>
+                <span className="settings-section__glyph settings-section__glyph--violet"><KeyRound size={16} aria-hidden="true" /></span>
               </div>
               <div className={`chatgpt-connection ${hasPlanUsage ? "chatgpt-connection--ready" : ""}`}>
-                <div className="chatgpt-connection__mark" aria-hidden="true"><Activity size={20} /></div>
+                <div className="chatgpt-connection__mark" aria-hidden="true"><Activity size={20} aria-hidden="true" /></div>
                 <div className="chatgpt-connection__copy">
                   <strong>{selectedProfile?.chatgpt.planUsageAuthorized
                     ? "ChatGPT 计划额度已授权"
@@ -661,7 +683,7 @@ export function ProviderSettings() {
                   <span>{selectedProfile?.chatgpt.email ?? "登录后将在此显示本机已连接账号"}</span>
                   {selectedProfile?.chatgpt.expiresAt && <small>令牌到期时间：{new Date(selectedProfile.chatgpt.expiresAt).toLocaleString("zh-CN")}</small>}
                 </div>
-                {hasPlanUsage ? <span className="chatgpt-connection__badge"><CheckCircle2 size={14} />已授权</span> : null}
+                {hasPlanUsage ? <span className="chatgpt-connection__badge"><CheckCircle2 size={14} aria-hidden="true" />已授权</span> : null}
               </div>
               <div className="chatgpt-actions">
                 <button
@@ -671,44 +693,46 @@ export function ProviderSettings() {
                   disabled={authBusy || saving || loading}
                   title={hasUnsavedProfile ? "点击后先保存预设，再打开 ChatGPT 授权" : undefined}
                 >
-                  {authBusy ? <LoaderCircle size={16} className="spin-icon" /> : <KeyRound size={16} />}
+                  {authBusy ? <LoaderCircle size={16} className="spin-icon" aria-hidden="true" /> : <KeyRound size={16} aria-hidden="true" />}
                   Continue with ChatGPT
-                  <ArrowRight size={15} />
+                  <ArrowRight size={15} aria-hidden="true" />
                 </button>
                 {selectedProfile?.chatgpt.signedIn && (
                   <button className="quiet-button" type="button" onClick={() => setConfirmDisconnect(true)}>
-                    <Unplug size={14} />清除本机凭据
+                    <Unplug size={14} aria-hidden="true" />清除本机凭据
                   </button>
                 )}
               </div>
-              <p className="chatgpt-note"><ShieldCheck size={14} />ChatGPT 计划额度授权与账号登录分开确认，仅由本机进程发起 Responses API 请求。可用性取决于账户资格和是否授予计划额度权限。</p>
+              <p className="chatgpt-note"><ShieldCheck size={14} aria-hidden="true" />ChatGPT 计划额度授权与账号登录分开确认，仅由本机进程发起 Responses API 请求。可用性取决于账户资格和是否授予计划额度权限。</p>
             </div>
           )}
 
           <div className="settings-section model-section">
             <div className="settings-section__heading">
               <span className="settings-section__step">03</span>
-              <div><h3>模型档位</h3><p>按任务复杂度为轻、中、重型工作分配模型</p></div>
+              <div><h3>为不同创作，安排角色</h3><p>模型档位 · 为轻、中、重型任务分配模型。</p></div>
               <button
                 className="model-catalog-button"
                 type="button"
                 onClick={() => void fetchModelCatalog("small")}
                 disabled={modelsLoading || saving || !canFetchModels}
               >
-                {modelsLoading ? <LoaderCircle size={13} className="spin-icon" /> : <RefreshCw size={13} />}
+                {modelsLoading ? <LoaderCircle size={13} className="spin-icon" aria-hidden="true" /> : <RefreshCw size={13} aria-hidden="true" />}
                 {modelCatalog.length ? "刷新模型目录" : "拉取模型目录"}
               </button>
             </div>
             <div className="model-tier-grid">
               {([
-                ["small", "轻量模型", "快速整理、标签和短文本", "S"],
-                ["medium", "标准模型", "日常创作与结构化编辑", "M"],
-                ["large", "旗舰模型", "复杂推演与长篇内容", "L"],
+                ["small", "轻量模型", "整理灵感、提炼标签，接住一闪而过的念头。", "01"],
+                ["medium", "标准模型", "编排设定、推敲结构，陪伴日常创作。", "02"],
+                ["large", "旗舰模型", "推演复杂冲突，照看长篇故事的全貌。", "03"],
               ] as const).map(([key, title, description, letter]) => (
                 <div className={`model-tier model-tier--${key}`} key={key}>
                   <span className="model-tier__top"><span className="model-tier__letter">{letter}</span><span>{title}</span></span>
                   <div className="model-tier__field">
                     <input
+                      name={`provider-model-${key}`}
+                      autoComplete="off"
                       value={draft.models[key]}
                       placeholder={key === "small" ? "gpt-4.1-mini" : "gpt-4.1"}
                       maxLength={160}
@@ -724,26 +748,27 @@ export function ProviderSettings() {
                       aria-label={`从模型目录选择${title}`}
                       title={modelCatalog.length ? "从已拉取的目录选择" : "先拉取模型目录"}
                     >
-                      <SlidersHorizontal size={13} />
+                      <SlidersHorizontal size={13} aria-hidden="true" />
                     </button>
                   </div>
                   <small>{description}</small>
                 </div>
               ))}
             </div>
-            <p className="model-section__hint"><ArrowDownRight size={13} />中转站从当前端点的 <code>/models</code> 拉取；ChatGPT 登录并获计划权限后读取账户目录。目录可用于选择，也可手动填写模型 ID。</p>
+            <p className="model-section__hint"><ArrowDownRight size={13} aria-hidden="true" />中转站从当前端点的 <code>/models</code> 拉取；ChatGPT 登录并获计划权限后读取账户目录。目录可用于选择，也可手动填写模型 ID。</p>
           </div>
 
           <div className="settings-section temperature-section">
             <div className="settings-section__heading">
               <span className="settings-section__step">04</span>
-              <div><h3>输出温度</h3><p>控制生成内容的随机程度</p></div>
+              <div><h3>留多少意外给故事</h3><p>输出温度 · 数值越高，生成内容通常越发散。</p></div>
               <span className="temperature-value">{draft.temperature.toFixed(1)}</span>
             </div>
             <div className="temperature-control">
               <span>稳定</span>
               <input
                 type="range"
+                name="provider-temperature"
                 min="0"
                 max="2"
                 step="0.1"
@@ -758,52 +783,51 @@ export function ProviderSettings() {
 
           {notice && (
             <div className={`settings-notice settings-notice--${notice.kind}`} role={notice.kind === "error" ? "alert" : "status"}>
-              {notice.kind === "success" ? <CheckCircle2 size={16} /> : <CircleAlert size={16} />}
+              {notice.kind === "success" ? <CheckCircle2 size={16} aria-hidden="true" /> : <CircleAlert size={16} aria-hidden="true" />}
               <span>{notice.text}</span>
-              <button type="button" onClick={() => setNotice(null)} aria-label="关闭提示"><X size={14} /></button>
+              <button type="button" onClick={() => setNotice(null)} aria-label="关闭提示"><X size={14} aria-hidden="true" /></button>
             </div>
           )}
 
           <div className="profile-editor__footer">
-            <span className="profile-editor__saved-note"><ShieldCheck size={14} />配置保存于本机 SQLite</span>
+            <span className="profile-editor__saved-note"><ShieldCheck size={14} aria-hidden="true" />配置保存于本机 SQLite</span>
             <div className="profile-editor__buttons">
               {selectedProfile?.providerType === "openai_compatible" && (
                 <button className="quiet-button" type="button" onClick={() => void checkRelay()} disabled={checking || saving}>
-                  {checking ? <LoaderCircle size={14} className="spin-icon" /> : <RefreshCw size={14} />}
+                  {checking ? <LoaderCircle size={14} className="spin-icon" aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />}
                   检查连接
                 </button>
               )}
               {selectedProfile && (
                 <button className="danger-icon-button" type="button" onClick={() => setConfirmDelete(true)} aria-label="删除配置" title="删除配置">
-                  <Trash2 size={15} />
+                  <Trash2 size={15} aria-hidden="true" />
                 </button>
               )}
               <button className="primary-button settings-save-button" type="button" onClick={() => void saveProfile()} disabled={saving || loading}>
-                {saving ? <LoaderCircle size={15} className="spin-icon" /> : <Check size={15} />}
-                保存配置<ArrowRight size={15} />
+                {saving ? <LoaderCircle size={15} className="spin-icon" aria-hidden="true" /> : <Check size={15} aria-hidden="true" />}
+                {saving ? "保存中…" : "保存配置"}<ArrowRight size={15} aria-hidden="true" />
               </button>
             </div>
           </div>
         </section>
       </div>
 
-      <div className="provider-disclaimer"><ShieldCheck size={14} /><span>使用兼容中转时，发送的提示词和创作内容会由所配置的服务处理。ChatGPT 计划授权只用于本人在本机发起的请求。</span></div>
+      <div className="provider-disclaimer"><ShieldCheck size={14} aria-hidden="true" /><span>使用兼容中转时，发送的提示词和创作内容会由所配置的服务处理。ChatGPT 计划授权只用于本人在本机发起的请求。</span></div>
 
       {modelPickerTier && (
         <div className="model-picker-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setModelPickerTier(null); }}>
           <section className="model-picker" ref={modelPickerRef} role="dialog" aria-modal="true" aria-labelledby="model-picker-title" tabIndex={-1}>
             <div className="model-picker__header">
               <div><span className="eyebrow">MODEL CATALOG / {modelCatalog.length.toString().padStart(2, "0")} MODELS</span><h2 id="model-picker-title">选择模型</h2></div>
-              <button className="model-picker__close" type="button" onClick={() => setModelPickerTier(null)} aria-label="关闭模型目录"><X size={16} /></button>
+              <button className="model-picker__close" type="button" onClick={() => setModelPickerTier(null)} aria-label="关闭模型目录"><X size={16} aria-hidden="true" /></button>
             </div>
-            <div className="model-picker__tiers" role="tablist" aria-label="选择模型档位">
+            <div className="model-picker__tiers" role="group" aria-label="选择模型档位">
               {modelTiers.map((tier) => (
                 <button
                   key={tier.key}
                   className={modelPickerTier === tier.key ? "model-picker__tier model-picker__tier--selected" : "model-picker__tier"}
                   type="button"
-                  role="tab"
-                  aria-selected={modelPickerTier === tier.key}
+                  aria-pressed={modelPickerTier === tier.key}
                   onClick={() => setModelPickerTier(tier.key)}
                 >
                   {tier.label}
@@ -812,7 +836,7 @@ export function ProviderSettings() {
             </div>
             <label className="model-picker__search">
               <Search size={15} aria-hidden="true" />
-              <input ref={modelSearchRef} value={modelSearch} onChange={(event) => setModelSearch(event.target.value)} placeholder="搜索模型名称或 ID" aria-label="搜索模型目录" />
+              <input ref={modelSearchRef} name="provider-model-search" autoComplete="off" spellCheck={false} value={modelSearch} onChange={(event) => setModelSearch(event.target.value)} placeholder="搜索模型名称或 ID…" aria-label="搜索模型目录" />
               <span>{filteredModels.length}</span>
             </label>
             <div className="model-picker__list">
@@ -831,7 +855,7 @@ export function ProviderSettings() {
       {(confirmDelete || confirmDisconnect) && (
         <div className="settings-confirm-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) { setConfirmDelete(false); setConfirmDisconnect(false); } }}>
           <section className="settings-confirm-card" ref={confirmationRef} role="dialog" aria-modal="true" aria-labelledby="confirm-title" tabIndex={-1}>
-            <span className="settings-confirm-card__icon"><Trash2 size={18} /></span>
+            <span className="settings-confirm-card__icon"><Trash2 size={18} aria-hidden="true" /></span>
             <h2 id="confirm-title">{confirmDelete ? "删除这份配置？" : "清除 ChatGPT 本机凭据？"}</h2>
             <p>{confirmDelete
               ? "这会删除配置及其保存在本机的凭据。此操作无法从应用内撤销。"
