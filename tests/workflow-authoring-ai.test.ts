@@ -50,6 +50,7 @@ test("The last AI ending cannot collapse the complete design set to one type; mi
   assert.equal(fill.safeParse({ content: { endingType: "NORMAL" } }).success, false);
   assert.equal(fill.safeParse({ content: { endingType: "TRUE" } }).success, true);
   const generated = getGenerationTarget(bp, row.id).schema;
+  row.content.eligibilityRule = { kind: "always" };
   assert.equal(generated.safeParse({ content: { ...row.content, endingType: "NORMAL" } }).success, false);
   assert.equal(generated.safeParse({ content: { ...row.content, endingType: "BAD" } }).success, true);
   bp.endings[1].content.endingType = "TRUE";

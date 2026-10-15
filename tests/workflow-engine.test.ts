@@ -22,14 +22,14 @@ function contentFor(bp: Blueprint, row: WorkflowEntity): Content {
   }
   if (row.kind === "storyBible") content.locations = ["学院"];
   if (row.kind === "character") content.dynamicAttributes = [{ key: "trust", label: "信任", min: 0, max: 100, initial: 10 }];
-  if (row.kind === "ending") content.endingType = "NORMAL";
+  if (row.kind === "ending") { content.endingType = "NORMAL"; content.eligibilityRule = { kind: "narrative", text: "完成已规划的主线调查" }; }
   const characters = activeApprovedCharacters(bp);
   if (row.kind === "relationships") content.relationships = characters.length > 1 ? [{ fromCharacterId: characters[0].id, toCharacterId: characters[1].id, relationship: "尚待建立信任" }] : [];
   if (row.kind === "chapterCharacterPlan") content.characters = characters.map((character) => ({ characterId: character.id, startState: "谨慎", goal: "寻找线索", mentalChange: "开始信任", relationshipChange: "建立合作", knownInformation: ["照片"], forbiddenInformation: ["核心秘密"], attributeChanges: [{ key: "trust", delta: 5 }], endState: "愿意合作" }));
   if (row.kind === "criticalBranch") {
     const plan = bp.workflowState.outlinePlans.flatMap((plan) => plan.items).find((item) => item.id === row.id)!.branchPlan!;
-    content.triggerMode = plan.triggerMode; content.triggerTiming = plan.triggerTiming; content.triggerConditions = plan.triggerConditions;
-    content.choices = plan.options.map((option) => ({ ...option, hidden: false, unlockConditions: [], effects: [`${option.label}情报`], relationshipEffects: ["改变信任"], futureChapterEffects: ["改变后续调查"], opensRoutes: ["主线"], closesRoutes: [], endingIds: bp.endings.map((ending) => ending.id) }));
+    content.triggerMode = plan.triggerMode; content.triggerTiming = plan.triggerTiming; content.triggerConditions = plan.triggerConditions; content.triggerRule = plan.triggerRule ?? null;
+    content.choices = plan.options.map((option) => ({ ...option, hidden: false, unlockConditions: [], effects: [`${option.label}情报`], relationshipEffects: ["改变信任"], futureChapterEffects: ["改变后续调查"], opensRoutes: ["主线"], closesRoutes: [], endingIds: bp.endings.map((ending) => ending.id), visibilityRule: null, unlockRule: { kind: "always" }, stateEffects: [] }));
   }
   if (row.kind === "initialWorldState") {
     content.initialTime = "第一日早晨"; content.initialLocation = "学院"; content.accessibleLocations = ["学院"];
@@ -44,7 +44,7 @@ function approve(bp: Blueprint, id: string): Blueprint {
 }
 function confirm(bp: Blueprint, stageId: StageId): Blueprint { return applyWorkflowCommand(bp, { type: "confirmStage", stageId }); }
 function planResult(kind: OutlineItem["kind"], names = [kind]): { items: unknown[] } {
-  return { items: names.map((name) => ({ name, kind, source: "AI", purpose: "推进调查主线", required: true, enabled: true, relatedIds: [], ...(kind === "criticalBranch" ? { branchPlan: { triggerMode: "ALWAYS", triggerTiming: "主角取得照片后、离开档案室前", triggerConditions: [], options: [{ id: "reveal", label: "公开照片", description: "向同伴共享线索" }, { id: "keep", label: "保留照片", description: "独自保留照片继续核查" }] } } : {}) })) };
+  return { items: names.map((name) => ({ name, kind, source: "AI", purpose: "推进调查主线", required: true, enabled: true, relatedIds: [], ...(kind === "criticalBranch" ? { branchPlan: { triggerMode: "ALWAYS", triggerTiming: "主角取得照片后、离开档案室前", triggerConditions: [], triggerRule: null, options: [{ id: "reveal", label: "公开照片", description: "向同伴共享线索" }, { id: "keep", label: "保留照片", description: "独自保留照片继续核查" }] } } : {}) })) };
 }
 function approvePlan(bp: Blueprint, id: string, result: unknown): Blueprint {
   return applyWorkflowCommand(generated(bp, id, result), { type: "approveOutline", outlineId: id });
@@ -184,7 +184,7 @@ test("关键分支规划在清单阶段审批具体选项和触发规则，语�
   const summary: OutlineItem = { id: "ask-or-search", name: "先询问周叔，还是先沿书页痕迹查找", kind: "criticalBranch", source: "USER", purpose: "选择开始调查的方式", required: true, enabled: true, relatedIds: [], userModified: true };
   bp = applyWorkflowCommand(bp, { type: "updateOutline", outlineId: plan.id, items: [summary] });
   assert.throws(() => applyWorkflowCommand(bp, { type: "approveOutline", outlineId: plan.id }), /具体选项.*触发/);
-  const branchPlan = { triggerMode: "CONDITIONAL" as const, triggerTiming: "确认旧书带有陌生批注后、离开书店前", triggerConditions: ["已发现书页批注", "周叔仍在店内"], options: [{ id: "ask", label: "向周叔询问旧书来历", description: "获取他的有限回忆" }, { id: "trace", label: "先核查书页上的痕迹", description: "取得新的核对方向" }] };
+  const branchPlan = { triggerMode: "CONDITIONAL" as const, triggerTiming: "确认旧书带有陌生批注后、离开书店前", triggerConditions: ["已发现书页批注", "周叔仍在店内"], triggerRule: { kind: "narrative" as const, text: "发现批注且周叔仍在店内" }, options: [{ id: "ask", label: "向周叔询问旧书来历", description: "获取他的有限回忆" }, { id: "trace", label: "先核查书页上的痕迹", description: "取得新的核对方向" }] };
   const target = getGenerationTarget(bp, plan.id);
   const { id: _id, userModified: _modified, ...generatedItem } = summary;
   assert.equal(target.schema.safeParse({ items: [generatedItem] }).success, false);
@@ -209,9 +209,9 @@ test("关键分支规划在清单阶段审批具体选项和触发规则，语�
 });
 
 test("分支触发规则区分条件触发和必定触发，拒绝缺项、重复选项和待定占位", () => {
-  const valid = { triggerMode: "CONDITIONAL" as const, triggerTiming: "发现照片后、与同伴分别前", triggerConditions: ["已取得照片"], options: [{ id: "reveal", label: "公开照片", description: "向同伴共享" }, { id: "keep", label: "保留照片", description: "独自核查" }] };
+  const valid = { triggerMode: "CONDITIONAL" as const, triggerTiming: "发现照片后、与同伴分别前", triggerConditions: ["已取得照片"], triggerRule: { kind: "item" as const, ownerId: "player", itemId: "photo", op: "gte" as const, value: 1 }, options: [{ id: "reveal", label: "公开照片", description: "向同伴共享" }, { id: "keep", label: "保留照片", description: "独自核查" }] };
   assert.deepEqual(branchPlanErrors(valid), []);
-  for (const branchPlan of [undefined, { ...valid, triggerMode: "" as const }, { ...valid, triggerTiming: " " }, { ...valid, triggerTiming: "无" }, { ...valid, triggerConditions: [] }, { ...valid, triggerConditions: ["待确认"] }, { ...valid, options: valid.options.slice(0, 1) }, { ...valid, options: [valid.options[0], valid.options[0]] }]) assert.ok(branchPlanErrors(branchPlan).length);
+  for (const branchPlan of [undefined, { ...valid, triggerMode: "" as const }, { ...valid, triggerTiming: " " }, { ...valid, triggerTiming: "无" }, { ...valid, triggerRule: null, triggerConditions: [] }, { ...valid, triggerRule: null, triggerConditions: ["待确认"] }, { ...valid, options: valid.options.slice(0, 1) }, { ...valid, options: [valid.options[0], valid.options[0]] }]) assert.ok(branchPlanErrors(branchPlan).length);
   assert.deepEqual(branchPlanErrors({ ...valid, triggerMode: "ALWAYS", triggerConditions: [] }), []);
   assert.deepEqual(branchPlanErrors({ ...valid, triggerMode: "ALWAYS", triggerConditions: ["保留的用户条件草稿"] }), []);
 });
@@ -220,7 +220,7 @@ test("必定触发保留切换前的条件草稿，非生效占位不阻塞详�
   let bp = completedChapters();
   bp = approve(bp, bp.chapterCharacterPlans[0].id);
   const outlineId = `outline-branches-${bp.chapters[0].id}`;
-  const item: OutlineItem = { id: "mandatory-branch", name: "照片如何处理", kind: "criticalBranch", source: "USER", purpose: "确定调查的起始方式", required: true, enabled: true, relatedIds: [], userModified: true, branchPlan: { triggerMode: "ALWAYS", triggerTiming: "取得照片后立即出现", triggerConditions: ["待确认"], options: [{ id: "reveal", label: "公开照片", description: "与同伴共享" }, { id: "keep", label: "保留照片", description: "独自核查" }] } };
+  const item: OutlineItem = { id: "mandatory-branch", name: "照片如何处理", kind: "criticalBranch", source: "USER", purpose: "确定调查的起始方式", required: true, enabled: true, relatedIds: [], userModified: true, branchPlan: { triggerMode: "ALWAYS", triggerTiming: "取得照片后立即出现", triggerConditions: ["待确认"], triggerRule: null, options: [{ id: "reveal", label: "公开照片", description: "与同伴共享" }, { id: "keep", label: "保留照片", description: "独自核查" }] } };
   bp = applyWorkflowCommand(bp, { type: "updateOutline", outlineId, items: [item] });
   bp = applyWorkflowCommand(bp, { type: "approveOutline", outlineId });
   bp = approve(bp, item.id);
@@ -526,7 +526,7 @@ test("Schema v1 迁移保留旧出场意向与正文，修正关联方向并使�
   const originalBytes = JSON.stringify(legacy);
   const migrated = migrateBlueprint(legacy) as Blueprint;
   assert.equal(JSON.stringify(legacy), originalBytes);
-  assert.equal(migrated.schemaVersion, 4);
+  assert.equal(migrated.schemaVersion, 5);
   const nextOutline = migrated.workflowState.outlinePlans.find((plan) => plan.stageId === "characters")!;
   assert.equal(Object.hasOwn(nextOutline.items[0], "volumeNumbers"), false);
   assert.ok(nextOutline.items[0].purpose.includes("旧版出场意向"));

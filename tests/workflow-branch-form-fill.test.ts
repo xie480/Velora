@@ -20,6 +20,7 @@ function fixture(branchPlan: BranchPlan = emptyBranchPlan()) {
 function proposal(): BranchPlan {
   return {
     triggerMode: "CONDITIONAL", triggerTiming: "在旧书店发现归还登记后", triggerConditions: ["已阅读归还登记"],
+    triggerRule: { kind: "narrative", text: "已阅读归还登记" },
     options: [{ id: "ask", label: "询问周叔", description: "先确认旧书来历" }, { id: "trace", label: "检查书页痕迹", description: "先比对缺失页的线索" }],
   };
 }
@@ -40,15 +41,16 @@ test("branch planning is an explicit selected form field restricted to branch ou
 test("a structured empty branch plan and a conditional plan without conditions are fillable", () => {
   const { blueprint, plan } = fixture();
   assert.deepEqual(getMissingFormFillFields(blueprint, plan.id, ["branchPlan"]), ["branchPlan"]);
-  plan.items[0].branchPlan = { ...proposal(), triggerConditions: [] };
+  plan.items[0].branchPlan = { ...proposal(), triggerConditions: [], triggerRule: null };
   assert.deepEqual(getMissingFormFillFields(blueprint, plan.id, ["branchPlan"]), ["branchPlan"]);
-  const output = { items: [{ id: plan.items[0].id, branchPlan: { ...proposal(), triggerConditions: [] } }] };
+  const output = { items: [{ id: plan.items[0].id, branchPlan: { ...proposal(), triggerConditions: [], triggerRule: null } }] };
   assert.equal(findEmptyFormFillFields(blueprint, plan.id, output, ["branchPlan"]).length, 1);
 });
 
 test("fillMissing preserves authored branch cells and option identities while completing blank cells", () => {
   const original: BranchPlan = {
     triggerMode: "CONDITIONAL", triggerTiming: "作者指定：关店前", triggerConditions: [],
+    triggerRule: null,
     options: [{ id: "ask", label: "作者写的询问选项", description: "" }, { id: "trace", label: "", description: "作者写的痕迹影响" }],
   };
   const { blueprint, plan } = fixture(original);

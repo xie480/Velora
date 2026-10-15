@@ -19,9 +19,10 @@ import {
   storyInputSchema,
 } from "./workflow.js";
 import type { Blueprint, FieldDefinition, OutlinePlan, StoryInput, WorkflowEntity, WorkflowProviderContext } from "./workflow.js";
-import { fullEntityContext, narrativeAuthoringContext, outlineContext, referenceContext, WORKFLOW_CONTEXT_GUIDANCE } from "./workflowContext.js";
+import { fullEntityContext, narrativeAuthoringContext, outlineContext, referenceContext, ruleAuthoringContext, WORKFLOW_CONTEXT_GUIDANCE } from "./workflowContext.js";
 import { branchPlanErrors, getStoryRequirements } from "./workflowQuality.js";
-import { DECISIVE_AUTHORING_GUIDANCE, ENDING_DESIGN_GUIDANCE, endingDesignContext, endingTypesForTarget, hasUncertainAuthoringValue } from "./workflowAuthoringAI.js";
+import { BRANCH_DETAIL_GUIDANCE, BRANCH_PLANNING_GUIDANCE, DECISIVE_AUTHORING_GUIDANCE, ENDING_DESIGN_GUIDANCE, RULE_AUTHORING_GUIDANCE, endingDesignContext, endingTypesForTarget, hasUncertainAuthoringValue, requiredAuthoringFieldSchema } from "./workflowAuthoringAI.js";
+import { branchRuleErrors, entityRuleErrors } from "./workflowRuleChecks.js";
 import {
   applyWorkflowCommand,
   getStageStatus,
@@ -30,6 +31,7 @@ import {
 
 export const STORY_INPUT_FILL_TARGET = "story-input";
 const fixedStructureFields = new Set(["volumeNumber", "chapterNumber"]);
+const projectedInitialFields = new Set(["characterAttributes", "playerAttributes", "inventory", "flags", "historicalEvents"]);
 
 export type EmptyFormFillField = { field: string; label: string; itemId?: string };
 
@@ -46,7 +48,7 @@ export function isEmptyFormValue(value: unknown): boolean {
 
 function isBlankEntityField(row: WorkflowEntity, field: string): boolean {
   if (field === "name") return isEmptyFormValue(row.name);
-  if (row.kind === "criticalBranch" && field === "triggerConditions" && row.content.triggerMode === "ALWAYS") return false;
+  if (row.kind === "criticalBranch" && ["triggerConditions", "triggerRule"].includes(field) && row.content.triggerMode === "ALWAYS") return false;
   return isEmptyFormValue(row.content[field]);
 }
 
@@ -57,6 +59,7 @@ function mergeMissingBranchPlan(existing: unknown, incoming: unknown, repair = f
   const needsValue = (value: unknown) => isEmptyFormValue(value) || (repair && hasUncertainAuthoringValue(value));
   const merged = { ...incoming, ...existing };
   for (const key of ["triggerMode", "triggerTiming"]) if (needsValue(existing[key])) merged[key] = incoming[key];
+  if (merged.triggerMode !== "ALWAYS" && needsValue(existing.triggerRule)) merged.triggerRule = incoming.triggerRule;
   if (merged.triggerMode !== "ALWAYS" && needsValue(existing.triggerConditions)) merged.triggerConditions = incoming.triggerConditions;
   const oldOptions = Array.isArray(existing.options) ? existing.options : [];
   const newOptions = Array.isArray(incoming.options) ? incoming.options : [];
@@ -80,11 +83,11 @@ function mergeMissingBranchPlan(existing: unknown, incoming: unknown, repair = f
 
 function needsBranchPlanFill(value: unknown): boolean {
   const result = branchPlanSchema.safeParse(value);
-  if (!result.success || branchPlanErrors(result.data).length) return true;
-  return hasUncertainAuthoringValue({ ...result.data, ...(result.data.triggerMode === "ALWAYS" ? { triggerConditions: [] } : {}) });
+  if (!result.success || branchPlanErrors(result.data).length || (result.data.triggerMode === "CONDITIONAL" && !result.data.triggerRule)) return true;
+  return hasUncertainAuthoringValue({ ...result.data, ...(result.data.triggerMode === "ALWAYS" ? { triggerConditions: [], triggerRule: null } : {}) });
 }
 
-const BRANCH_PLAN_FILL_GUIDANCE = "关键分支规划必须填写 branchPlan：options 至少两个具体可选行动，逐项保留已有 option id；triggerTiming 写明本章事件中的具体触发时机；triggerMode 只能为 ALWAYS（推进至时机必定出现选择）或 CONDITIONAL（满足条件才出现选择），不得用阶段必需 required 代替触发方式；CONDITIONAL 必须给出具体 triggerConditions，ALWAYS 没有生效条件时返回 []。只补空白时逐个保护已有触发方式、时机、条件和每个选项的文字及 ID，仅补空白单元格；既有选项少于两个时才补足选项。选项 description 可为空，不得为了填写分支规划而生成完整分支详情。";
+const BRANCH_PLAN_FILL_GUIDANCE = `${BRANCH_PLANNING_GUIDANCE} 只补空白时逐个保护已有触发方式、时机、条件、triggerRule 和每个选项的文字及 ID，仅补空白单元格；CONDITIONAL 的 triggerRule 为 null 或缺失时应补充准确规则，不能因外层对象非空而跳过；ALWAYS 的未生效规则草稿保持原样。既有选项少于两个时才补足选项。选项 description 可为空，不得为了填写分支规划而生成完整分支详情。`;
 
 /** One-click fill protects every nonblank cell, including mixed filled/blank outline columns. */
 export function getMissingFormFillFields(blueprint: Blueprint, targetId: string, fields: string[]): string[] {
@@ -103,6 +106,19 @@ function needsFormFillRepair(value: unknown, field: FieldDefinition | undefined)
   if (isRecord(value) && Object.values(value).some((item) => needsFormFillRepair(item, undefined))) return true;
   // An explicit typed empty collection means no entries, unless the domain requires an entry.
   return Boolean(field?.required && isEmptyFormValue(value));
+}
+
+function needsChoiceRuleRepair(value: unknown, field: FieldDefinition | undefined): boolean {
+  if (!Array.isArray(value)) return needsFormFillRepair(value, field);
+  const inspect = value.map((choice) => {
+    if (!isRecord(choice)) return choice;
+    const result = { ...choice };
+    // Omitted rule keys are incomplete AI output, while an explicit optional null is a decision.
+    if (["visibilityRule", "unlockRule", "stateEffects"].some((key) => !Object.hasOwn(choice, key))) return null;
+    if (!choice.hidden && choice.visibilityRule === null) delete result.visibilityRule;
+    return result;
+  });
+  return needsFormFillRepair(inspect, field);
 }
 
 /** Find blank or omitted values only among fields the user explicitly selected. */
@@ -141,6 +157,8 @@ export function findEmptyFormFillFields(
       if (mode === "ALWAYS") return false;
       if (mode === "CONDITIONAL" && isEmptyFormValue(content[field])) return true;
     }
+    if (row.kind === "criticalBranch" && field === "triggerRule" && (content.triggerMode ?? row.content.triggerMode) === "ALWAYS" && content[field] === null) return false;
+    if (row.kind === "criticalBranch" && field === "choices") return needsChoiceRuleRepair(content[field], definitions.get(field));
     return needsFormFillRepair(field === "name" ? root.name : content[field], definitions.get(field));
   })
     .map((field) => ({ field, label: definitions.get(field)?.label ?? field }));
@@ -236,7 +254,7 @@ export function getFormFillFields(blueprint: Blueprint, targetId: string): Field
   const row = existingEntity(blueprint, targetId);
   return [
     { key: "name", label: "名称", type: "text", required: false },
-    ...entityFields[row.kind].filter((field) => !fixedStructureFields.has(field.key)),
+    ...entityFields[row.kind].filter((field) => !fixedStructureFields.has(field.key) && !(row.kind === "initialWorldState" && projectedInitialFields.has(field.key))),
   ];
 }
 
@@ -311,14 +329,14 @@ export function getFormFillTarget(
   if (plan) {
     const ids = plan.items.map((item) => item.id);
     const itemShape: Record<string, z.ZodType> = { id: z.enum(ids as [string, ...string[]]) };
-    for (const field of selected) itemShape[field] = field === "branchPlan" ? branchPlanSchema : outlineItemSchema.shape[field as "name" | "purpose" | "relatedIds" | "required" | "enabled"];
+    for (const field of selected) itemShape[field] = field === "branchPlan" ? branchPlanSchema.extend({ triggerRule: requiredAuthoringFieldSchema("criticalBranch", "triggerRule", branchPlanSchema.shape.triggerRule) }) : outlineItemSchema.shape[field as "name" | "purpose" | "relatedIds" | "required" | "enabled"];
     const schema = z.object({ items: z.array(z.object(itemShape).strict()).length(ids.length) }).strict().superRefine((value, context) => {
       if (new Set(value.items.map((item) => item.id)).size !== ids.length) context.addIssue({ code: "custom", message: "必须为每个已有清单条目返回且仅返回一次，不得增删条目" });
     });
     return {
       schema,
-      context: { plan: outlineContext(plan), selectedFields: selected, referenceEntities: referenceContext(blueprint, plan, adoptedReferences(blueprint, plan)), ...(plan.stageId === "endings" ? { endingDesign: endingDesignContext(blueprint) } : {}), contextPolicy: WORKFLOW_CONTEXT_GUIDANCE },
-      prompt: `${DECISIVE_AUTHORING_GUIDANCE} ${plan.stageId === "endings" ? ENDING_DESIGN_GUIDANCE : ""} ${plan.stageId === "branches" ? BRANCH_PLAN_FILL_GUIDANCE : ""} 只填写 ${plan.name} 中已有条目的选中列。返回 items，每项保留当前条目 id 且只返回所选列；每个已有条目恰好出现一次，不能增删、替换 ID、类型、来源或审批状态。名称指条目名称，不改变清单标题。不得使用后续阶段或未采用草稿的正式引用。用户审核后才会采用清单，不生成详情。`,
+      context: { plan: outlineContext(plan), selectedFields: selected, referenceEntities: referenceContext(blueprint, plan, adoptedReferences(blueprint, plan)), ruleAuthoringContext: ruleAuthoringContext(blueprint, plan), ...(plan.stageId === "endings" ? { endingDesign: endingDesignContext(blueprint) } : {}), contextPolicy: WORKFLOW_CONTEXT_GUIDANCE },
+      prompt: `${DECISIVE_AUTHORING_GUIDANCE} ${RULE_AUTHORING_GUIDANCE} ${plan.stageId === "endings" ? ENDING_DESIGN_GUIDANCE : ""} ${plan.stageId === "branches" ? BRANCH_PLAN_FILL_GUIDANCE : ""} 只填写 ${plan.name} 中已有条目的选中列。返回 items，每项保留当前条目 id 且只返回所选列；每个已有条目恰好出现一次，不能增删、替换 ID、类型、来源或审批状态。名称指条目名称，不改变清单标题。不得使用后续阶段或未采用草稿的正式引用。用户审核后才会采用清单，不生成详情。`,
     };
   }
 
@@ -327,7 +345,7 @@ export function getFormFillTarget(
   const shape: Record<string, z.ZodType> = {};
   if (selected.includes("name")) shape.name = z.string().trim().min(1).max(300);
   if (contentFields.length) shape.content = z.object(Object.fromEntries(contentFields.map((field) => [field,
-    row.kind === "ending" && field === "endingType" ? z.enum(endingTypesForTarget(blueprint, row.id)) : requiredFieldSchema(contentSchemas[row.kind].shape[field]),
+    row.kind === "ending" && field === "endingType" ? z.enum(endingTypesForTarget(blueprint, row.id)) : requiredAuthoringFieldSchema(row.kind, field, contentSchemas[row.kind].shape[field]),
   ]))).strict();
   const schema = z.object(shape).strict();
   const target = fullEntityContext(row);
@@ -341,6 +359,7 @@ export function getFormFillTarget(
       ...(row.kind === "ending" ? { endingDesign: endingDesignContext(blueprint) } : {}),
       outline: outline ? outlineContext(outline, "summary") : undefined,
       referenceEntities: referenceContext(blueprint, row, adoptedReferences(blueprint, row)),
+      ruleAuthoringContext: ruleAuthoringContext(blueprint, row),
       ...(narrativeContext ? { narrativeContext } : {}),
       ...(stageIds.indexOf(entityStage(row.kind)) >= stageIds.indexOf("chapters") ? { requirementCatalog: getStoryRequirements(blueprint) } : {}),
       contextPolicy: WORKFLOW_CONTEXT_GUIDANCE,
@@ -348,7 +367,7 @@ export function getFormFillTarget(
   return {
     schema,
     context,
-    prompt: `${DECISIVE_AUTHORING_GUIDANCE} ${row.kind === "ending" ? ENDING_DESIGN_GUIDANCE : ""} ${row.kind === "criticalBranch" ? "分支触发遵循已确认规划：triggerMode 为 ALWAYS（到达指定时机必定出现）或 CONDITIONAL（达到指定时机且满足 triggerConditions 才出现）；triggerTiming 是具体剧情时机。CONDITIONAL 的触发条件必须具体且非空；ALWAYS 的空条件列表 [] 是有效结论，保留的旧条件不生效。choices 保留规划选项的 ID 和文字，并展开实际效果。" : ""} 只辅助填写 ${row.name} (${row.kind}) 的选中字段。name 只有选中时才返回；其余字段放在 content 的局部 patch。所有选中字段必须返回，禁止返回未选字段、ID、状态、类型、父级、固定卷章序号或新增建议。保留既有事实，只使用上下文中允许的实体 ID，禁止后续阶段倒写前置设定。不要自动审批。`,
+    prompt: `${DECISIVE_AUTHORING_GUIDANCE} ${row.kind === "storyBible" ? "" : RULE_AUTHORING_GUIDANCE} ${row.kind === "ending" ? ENDING_DESIGN_GUIDANCE : ""} ${row.kind === "criticalBranch" ? BRANCH_DETAIL_GUIDANCE : ""} 只辅助填写 ${row.name} (${row.kind}) 的选中字段。name 只有选中时才返回；其余字段放在 content 的局部 patch。所有选中字段必须返回，禁止返回未选字段、ID、状态、类型、父级、固定卷章序号或新增建议。保留既有事实，只使用上下文中允许的实体 ID，禁止后续阶段倒写前置设定。不要自动审批。`,
   };
 }
 
@@ -369,6 +388,18 @@ export function beginFormFill(blueprint: Blueprint, targetId: string, token: str
   next.workflowState.generationFailure = null;
   next.metadata.updatedAt = new Date().toISOString();
   return next;
+}
+
+/** Check only rules returned by this patch, so unrelated incomplete draft fields remain editable. */
+function assertValidRulePatch(blueprint: Blueprint, row: WorkflowEntity, patch: Record<string, unknown>, content: WorkflowEntity["content"]): void {
+  const check = (kind: WorkflowEntity["kind"], selected: Record<string, unknown>) => entityRuleErrors(blueprint, { ...row, kind, content: selected as WorkflowEntity["content"] });
+  const errors: string[] = [];
+  if (Object.hasOwn(patch, "ruleCatalog")) errors.push(...check("relationships", { ruleCatalog: content.ruleCatalog }));
+  if (Object.hasOwn(patch, "eligibilityRule")) errors.push(...check("ending", { eligibilityRule: content.eligibilityRule }));
+  if (Object.hasOwn(patch, "stateEffects")) errors.push(...check("chapter", { stateEffects: content.stateEffects }));
+  if (Object.hasOwn(patch, "triggerRule")) errors.push(...check("criticalBranch", { triggerMode: content.triggerMode, triggerRule: content.triggerRule, choices: [] }));
+  if (Object.hasOwn(patch, "choices")) errors.push(...check("criticalBranch", { triggerMode: "ALWAYS", triggerRule: { kind: "always" }, choices: content.choices }));
+  if (errors.length) throw new WorkflowError(`AI 填充规则无效：${[...new Set(errors)].join("；")}；原有内容已保留。`);
 }
 
 /** Apply only the selected patch through ordinary commands so every affected approval is invalidated. */
@@ -403,6 +434,10 @@ export function completeFormFill(
       const incoming = itemPatches.get(item.id)!;
       const changes = preserveExisting ? { ...incoming, ...Object.fromEntries(fields.filter((field) => !isEmptyFormValue(item[field as keyof typeof item])).map((field) => [field, item[field as keyof typeof item]])), ...(fields.includes("branchPlan") ? { branchPlan: mergeMissingBranchPlan(item.branchPlan, incoming.branchPlan) } : {}) } : incoming;
       if (fields.includes("relatedIds") && (changes.relatedIds as string[]).some((id) => !allowedIds.has(id))) throw new WorkflowError("AI 填充清单引用了未确认或超出当前创作方向的对象。");
+      if (fields.includes("branchPlan")) {
+        const ruleErrors = branchRuleErrors(restored, changes.branchPlan as OutlinePlan["items"][number]["branchPlan"]);
+        if (ruleErrors.length) throw new WorkflowError(`AI 填充分支规则无效：${ruleErrors.join("；")}；原有内容已保留。`);
+      }
       return { ...item, ...Object.fromEntries(fields.map((field) => [field, changes[field]])) };
     });
     const next = applyWorkflowCommand(restored, { type: "updateOutline", outlineId: plan.id, items });
@@ -415,6 +450,7 @@ export function completeFormFill(
   row.status = active.previousStatus;
   const acceptedContent = Object.fromEntries(Object.entries((patch.content ?? {}) as Record<string, unknown>).filter(([key]) => !preserveExisting || isBlankEntityField(row, key)));
   const content = contentSchemas[row.kind].parse({ ...row.content, ...acceptedContent }) as WorkflowEntity["content"];
+  assertValidRulePatch(restored, row, acceptedContent, content);
   const allowedIds = new Set(adoptedReferences(restored, row).map((reference) => reference.id));
   const selectedReferences = contentReferenceIds({ ...row, content: acceptedContent as WorkflowEntity["content"] });
   if (selectedReferences.some((id) => !allowedIds.has(id))) throw new WorkflowError("AI 填充引用了未确认、未采用或超出当前创作方向的对象，原有内容已保留。");

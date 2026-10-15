@@ -3,12 +3,12 @@ import { hasUncertainAuthoringValue } from "./workflowAuthoringAI.js";
 import type { Blueprint, BranchPlan, EntityKind, ReviewIssue, WorkflowEntity } from "./workflow.js";
 
 /** Drafts can remain incomplete; only reviewable decisions pass the approval boundary. */
-export function branchTriggerErrors(plan: { triggerMode?: unknown; triggerTiming?: unknown; triggerConditions?: unknown }): string[] {
+export function branchTriggerErrors(plan: { triggerMode?: unknown; triggerTiming?: unknown; triggerConditions?: unknown; triggerRule?: unknown }): string[] {
   const errors: string[] = [];
   const concrete = (value: unknown): value is string => typeof value === "string" && Boolean(value.trim()) && !/^无[。.!！]?$/u.test(value.trim()) && !hasUncertainAuthoringValue(value);
   if (plan.triggerMode !== "ALWAYS" && plan.triggerMode !== "CONDITIONAL") errors.push("请选择关键分支的触发方式：必定触发或条件触发");
   if (!concrete(plan.triggerTiming)) errors.push("请填写关键分支的具体触发时机");
-  if (plan.triggerMode === "CONDITIONAL" && (!Array.isArray(plan.triggerConditions) || !plan.triggerConditions.length || plan.triggerConditions.some((condition) => !concrete(condition)))) errors.push("条件触发的关键分支必须填写具体触发条件");
+  if (plan.triggerMode === "CONDITIONAL" && !plan.triggerRule && (!Array.isArray(plan.triggerConditions) || !plan.triggerConditions.length || plan.triggerConditions.some((condition) => !concrete(condition)))) errors.push("条件触发的关键分支必须填写具体触发条件");
   return errors;
 }
 

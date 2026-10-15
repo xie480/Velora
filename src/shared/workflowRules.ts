@@ -375,7 +375,7 @@ export function buildInitialRuleState(blueprint: Pick<Blueprint, "relationships"
   const catalog = getRuleCatalog(blueprint);
   const plans = blueprint.workflowState?.outlinePlans.filter((plan) => plan.stageId === "characters");
   const enabled = plans?.length ? new Set(plans.flatMap((plan) => plan.items.filter((item) => item.enabled).map((item) => item.id))) : null;
-  const characters = blueprint.characters.filter((character) => !enabled || enabled.has(character.id));
+  const characters = blueprint.characters.filter((character) => !enabled || (enabled.has(character.id) && character.status === "APPROVED"));
   for (const attribute of catalog.playerAttributes) write(nested(state.attributes, "player"), attribute.key, attribute.initial);
   for (const character of characters) for (const attribute of characterAttributes(character)) write(nested(state.attributes, character.id), attribute.key, attribute.initial);
   for (const metric of catalog.relationshipMetrics) if (subjectExists(metric.fromId, characters) && subjectExists(metric.toId, characters)) write(nested(nested(state.relationships, metric.fromId), metric.toId), metric.key, metric.initial);

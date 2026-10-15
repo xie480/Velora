@@ -1,9 +1,9 @@
 /** AI context projections are separate from persisted authoring documents and approval metadata. */
 import { z } from "zod";
-import { allEntities, canReferenceEntity, chapterOrderKey, contentReferenceIds } from "./workflow.js";
+import { activeApprovedCharacters, allEntities, canReferenceEntity, chapterOrderKey, contentReferenceIds } from "./workflow.js";
 import type { Blueprint, EntityKind, OutlinePlan, ReferenceOwner, WorkflowEntity } from "./workflow.js";
 
-export const WORKFLOW_CONTEXT_GUIDANCE = "detail=full 表示完整创作字段，detail=summary 仅是带真实 ID 的摘录。摘要明确省略的内容不能被当作已知事实或完整审查依据；Story Bible 与当前目标保留全文。narrativeContext 按卷序号、章序号给出当前创作位置和前置历史；knowledge=approved 的内容才是已确认规划，knowledge=unwritten/unconfirmed/needsReview/rejected 的位置不提供故事事实，不能推测其已发生事件、人物状态或伏笔。immediatePreviousChapter 始终指紧邻前章，不得跳过未确认章节伪造衔接。卷规划是本卷目标与边界，不代表卷内事件已经发生；结局是未来达成条件，不是当前已发生结果。relatedRuleIds 对应前置实体投影中的人物和结局规则；只允许正式引用可引用实体列表中的真实 ID，历史位置本身不扩张引用权限。总体检查使用全部已审批且启用对象的创作全文，清单标示未采用范围；超出预算时须调整预算或内容后重新检查，不得凭摘要宣称通过。";
+export const WORKFLOW_CONTEXT_GUIDANCE = "detail=full 表示完整创作字段，detail=summary 仅是带真实 ID 的摘录。摘要明确省略的内容不能被当作已知事实或完整审查依据；Story Bible 与当前目标保留全文。narrativeContext 按卷序号、章序号给出当前创作位置和前置历史；knowledge=approved 的内容才是已确认规划，knowledge=unwritten/unconfirmed/needsReview/rejected 的位置不提供故事事实，不能推测其已发生事件、人物状态或伏笔。immediatePreviousChapter 始终指紧邻前章，不得跳过未确认章节伪造衔接。卷规划是本卷目标与边界，不代表卷内事件已经发生；结局是未来达成条件，不是当前已发生结果。ruleAuthoringContext 完整保留已审批且启用的人物属性和规则目录；ruleCatalog=null 表示规则底座尚未审批，不能从草稿推导可引用定义。relatedRuleIds 对应前置实体投影中的人物和结局规则；只允许正式引用可引用实体列表中的真实 ID，历史位置本身不扩张引用权限。总体检查使用全部已审批且启用对象的创作全文，清单标示未采用范围；超出预算时须调整预算或内容后重新检查，不得凭摘要宣称通过。";
 export const DEFAULT_WORKFLOW_INPUT_TOKEN_BUDGET = 128_000;
 export const MAX_WORKFLOW_PROMPT_BYTES = 2 * 1024 * 1024;
 const summaryTextLimit = 320;
@@ -13,22 +13,38 @@ const promptEnvelopeAllowance = 1024;
 const summaryFields: Record<EntityKind, string[]> = {
   storyBible: [],
   character: ["basicProfile", "identity", "personality", "shortTermGoal", "longTermGoal", "values", "dynamicAttributes"],
-  relationships: ["summary"],
-  ending: ["endingType", "outcome", "routes", "prerequisites"],
+  relationships: ["summary", "ruleCatalog"],
+  ending: ["endingType", "outcome", "routes", "prerequisites", "eligibilityRule", "resolutionPoint", "priority"],
   volume: ["volumeNumber", "theme", "storyPhase", "conflict", "characterIds", "endingIds", "foreshadowing", "endingState"],
-  chapter: ["chapterNumber", "storyPhase", "theme", "conflict", "summary", "startTime", "duration", "endCondition", "requiredBeats", "forbiddenEvents", "routes", "endingIds", "introducedForeshadowing", "resolvedForeshadowing", "retainedConditions"],
+  chapter: ["chapterNumber", "storyPhase", "theme", "conflict", "summary", "startTime", "duration", "endCondition", "requiredBeats", "forbiddenEvents", "routes", "endingIds", "introducedForeshadowing", "resolvedForeshadowing", "retainedConditions", "stateEffects"],
   chapterCharacterPlan: [],
-  criticalBranch: ["background", "triggerMode", "triggerTiming", "triggerConditions", "preconditions", "choices"],
+  criticalBranch: ["background", "triggerMode", "triggerTiming", "triggerConditions", "triggerRule", "preconditions", "choices"],
   gameSystem: ["systemType", "reason", "gameplayValue"],
   initialWorldState: ["initialTime", "initialLocation", "accessibleLocations"],
 };
 // Persistent state, reference IDs and payoff obligations must survive earlier-history summarization.
 const exactSummaryFields: Partial<Record<EntityKind, Set<string>>> = {
   character: new Set(["dynamicAttributes"]),
+  relationships: new Set(["ruleCatalog"]),
+  ending: new Set(["eligibilityRule", "resolutionPoint", "priority"]),
   volume: new Set(["characterIds", "endingIds", "foreshadowing", "endingState"]),
-  chapter: new Set(["endCondition", "routes", "endingIds", "introducedForeshadowing", "resolvedForeshadowing", "retainedConditions"]),
-  criticalBranch: new Set(["triggerMode", "triggerTiming", "triggerConditions", "choices"]),
+  chapter: new Set(["endCondition", "routes", "endingIds", "introducedForeshadowing", "resolvedForeshadowing", "retainedConditions", "stateEffects"]),
+  criticalBranch: new Set(["triggerMode", "triggerTiming", "triggerConditions", "triggerRule", "choices"]),
 };
+
+/** Rules are never excerpted: missing a key or range would change what the model may reference. */
+export function ruleAuthoringContext(blueprint: Blueprint, owner?: ReferenceOwner) {
+  if (owner && "kind" in owner && owner.kind === "storyBible") return undefined;
+  if (owner && "stageId" in owner && owner.stageId === "story") return undefined;
+  const adopted = (row: WorkflowEntity) => row.status === "APPROVED" && !blueprint.workflowState.outlinePlans.some((plan) => plan.items.some((item) => item.id === row.id && !item.enabled));
+  const catalog = blueprint.relationships && adopted(blueprint.relationships) ? blueprint.relationships : null;
+  return {
+    policy: "只允许引用以下已审批且启用的完整规则定义。null 表示尚无已审批底座；草稿不是规则白名单。",
+    catalogEntityId: catalog?.id ?? null,
+    ruleCatalog: catalog ? structuredClone(catalog.content.ruleCatalog) : null,
+    characters: activeApprovedCharacters(blueprint).map((row) => ({ id: row.id, name: row.name, dynamicAttributes: structuredClone(row.content.dynamicAttributes ?? []) })),
+  };
+}
 
 function excerpt(value: string): { excerpt: string; omittedCharacters: number } {
   const characters = Array.from(value);

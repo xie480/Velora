@@ -126,3 +126,16 @@ test("initial state excludes disabled characters and does not adopt later world 
   assert.equal(initial.inventory.lin, undefined);
   assert.equal(initial.flags.ready, false);
 });
+
+test("a formal character plan excludes enabled optional drafts from the canonical baseline", () => {
+  const blueprint = {
+    relationships: { content: { ruleCatalog: catalog() } },
+    characters: characters.map((character) => ({ ...character, status: character.id === "lin" ? "DRAFT" : "APPROVED" })),
+    workflowState: { outlinePlans: [{ stageId: "characters", items: [{ id: "lin", enabled: true, required: false }, { id: "mei", enabled: true, required: true }] }] },
+  } as Parameters<typeof buildInitialRuleState>[0];
+  const initial = buildInitialRuleState(blueprint);
+  assert.equal(initial.attributes.lin, undefined);
+  assert.equal(initial.inventory.lin, undefined);
+  assert.equal(initial.relationships.lin, undefined);
+  assert.deepEqual(initial.inventory.mei, { key: 0, coin: 0 });
+});

@@ -27,6 +27,12 @@ const storyHints: FieldHints = {
 };
 
 const commonHints: FieldHints = {
+  ruleCatalog: ["统一定义玩家属性、关系指标、关键道具、故事标记与关键事件，供后续结局和分支引用；不需要的目录可留空。", "玩家洞察 0–100、唯一通行证、档案已核实标记"],
+  eligibilityRule: ["决定结局资格的结构化门槛；人物、道具和状态必须引用第二阶段已定义的规则。旧文本条件继续保留为说明。", "勇气至少 60，持有通行证，且证据已经公开"],
+  triggerRule: ["决定整个分支是否出现。选项的可见、可选条件在选项详情中分别设置；旧文本用于补充叙事说明。", "玩家持有通行证，且尚未进入档案室"],
+  stateEffects: ["登记本章或本次选择确定产生的数值、道具、标记和事件变化，为后续规则提供来源。", "消耗通行证，并记录已进入档案室"],
+  resolutionPoint: ["说明何时检查结局资格；同一结算时机的多个结局使用优先级核对冲突。", "第三卷终章结束时"],
+  priority: ["同一结算时机满足多个结局时的优先级，数值越大越优先；使用整数。", "真实结局 20，普通结局 0"],
   name: ["当前审核对象的简短名称，用于大纲导航与引用。", "雨后的旧校舍"],
   theme: ["这部分剧情主要讨论的主题。", "信任需要面对证据的考验"],
   conflict: ["这部分剧情直接推动故事的矛盾。", "调查证据与保护朋友之间的冲突"],
@@ -108,6 +114,6 @@ export function fieldPresentation(kind: EntityKind | "storyInput", field: FieldD
 }
 export const endingOptions = [ ["NORMAL", "普通结局"], ["HAPPY", "幸福结局"], ["BAD", "坏结局"], ["FAKE", "假结局"], ["TRUE", "真实结局"], ["SECRET", "隐藏结局"], ["SPECIAL", "特殊结局"] ] as const;
 export function friendlyFieldLabel(field: FieldDefinition): string {
-  const labels: Record<string, string> = { premise: "故事核心设定", endCondition: "章节结束条件", requiredBeats: "本章必需事件 / 叙事节点", optionalEvents: "本章可选事件", forbiddenEvents: "禁止发生的事件", endingType: "结局类型", flagRequirements: "需要成立的标记", flags: "初始标记", triggerMode: "触发类型", triggerTiming: "触发时机", triggerConditions: "触发条件（全部满足）", preconditions: "剧情前置事实" };
+  const labels: Record<string, string> = { premise: "故事核心设定", endCondition: "章节结束条件", requiredBeats: "本章必需事件 / 叙事节点", optionalEvents: "本章可选事件", forbiddenEvents: "禁止发生的事件", endingType: "结局类型", flagRequirements: "需要成立的标记", flags: "初始标记", triggerMode: "触发类型", triggerTiming: "触发时机", triggerConditions: "触发条件说明（旧文本）", eligibilityRule: "结局资格规则", triggerRule: "分支出现规则", resolutionPoint: "结局结算时机", priority: "结局优先级", stateEffects: "确定发生的状态效果", ruleCatalog: "规则底座", preconditions: "剧情前置事实" };
   return labels[field.key] ?? field.label;
 }

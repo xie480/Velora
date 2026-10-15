@@ -1,11 +1,26 @@
 /** Authoring decisions are concrete proposals; absence retains each field's actual JSON type. */
-import type { Blueprint } from "./workflow.js";
+import { z } from "zod";
+import type { Blueprint, EntityKind } from "./workflow.js";
+import { conditionSchema, effectsSchema } from "./workflowRules.js";
 
 const endingTypes = ["NORMAL", "HAPPY", "BAD", "FAKE", "TRUE", "SECRET", "SPECIAL"] as const;
 
-export const BRANCH_DETAIL_GUIDANCE = "关键分支详情的 branchPlan 仅来自已确认清单上下文，不属于返回 content 的字段。content 必须使用 triggerMode、triggerTiming、triggerConditions、choices 承接其规则；原样保留清单的触发方式、具体时机，以及条件触发时的全部触发条件。ALWAYS 表示推进到该时机必定出现，保留的条件草稿不生效；CONDITIONAL 表示全部触发条件满足才出现。choices 必须逐项保留 branchPlan.options 的 id 和 label，并在各项中展开实际效果、隐藏选项及其解锁条件。不得静默增删选项、换名或改变出现规则；分支出现条件与选项解锁条件分别填写。";
+export const BRANCH_DETAIL_GUIDANCE = "关键分支详情的 branchPlan 仅来自已确认清单上下文，不属于返回 content 的字段。content 必须使用 triggerMode、triggerTiming、triggerConditions、triggerRule、choices 承接其规则；原样保留清单的触发方式、具体时机、结构化 triggerRule，以及条件触发时的全部触发条件。ALWAYS 表示推进到该时机必定出现，triggerRule 明确为 {kind:'always'} 或 null，保留的条件草稿不生效；CONDITIONAL 通过已确认 triggerRule 表达组合条件，triggerConditions 是原文说明。choices 必须逐项保留 branchPlan.options 的 id 和 label；visibilityRule 决定选项是否可见，unlockRule 决定可见后是否可选，各自独立配置，不能只凭 hidden 或解锁条件文本代替。每个选项通过 stateEffects 明确属性、关系、道具、Flag 和事件变化，effects、relationshipEffects 等原文继续作为创作说明。非隐藏选项无额外可见门槛时 visibilityRule 可显式为 null；unlockRule 无门槛时必须使用 always，不能留 null；叙事判断使用 narrative，有实际门槛但未完成的 null 不能当作无门槛。不得静默增删选项、换名或改变出现规则；分支出现条件与选项可见、可选条件分别填写。";
 
-export const BRANCH_PLANNING_GUIDANCE = "关键分支规划必须在清单阶段返回 branchPlan，不能把分支选项和出现规则只写进 name 或 purpose。triggerTiming 写明本章的具体事件节点及先后时机；triggerMode=ALWAYS 表示进行到该节点必定出现，triggerMode=CONDITIONAL 表示满足 triggerConditions 中全部条件才出现，条件不得用‘无’或占位回避。ALWAYS 不附加触发条件，保留的条件文本不生效。options 至少两个，每项给出稳定且互不重复的 id（仅字母、数字、下划线或短横线）、具体可选行动 label 与行动或直接分歧结果 description，名称不能重复，也不能只概括‘存在两条路线’。分支出现条件与选项解锁条件是不同规则；隐藏选项的解锁条件在详情中另写。这里完成可审核的选择结构和触发规则；效果数值、关系变化、后续路线与伏笔仍在详情中展开。生成或修改详情必须原样沿用已确认清单 branchPlan 的触发方式、时机、条件、选项 id 和 label；不能静默增删、换名或改变出现规则。";
+export const BRANCH_PLANNING_GUIDANCE = "关键分支规划必须在清单阶段返回 branchPlan，不能把分支选项和出现规则只写进 name 或 purpose。triggerTiming 写明本章的具体事件节点及先后时机；triggerMode=ALWAYS 表示进行到该节点必定出现，triggerRule 必须显式返回 {kind:'always'} 或 null；triggerMode=CONDITIONAL 表示由结构化 triggerRule 判断出现条件，并用 triggerConditions 保留可阅读的条件说明，不能省略 triggerRule 或用‘无’及占位回避。组合门槛用 all/any/not；仅叙事条件用 narrative。ALWAYS 不附加生效条件，保留的条件文本不生效。options 至少两个，每项给出稳定且互不重复的 id（仅字母、数字、下划线或短横线）、具体可选行动 label 与行动或直接分歧结果 description，名称不能重复，也不能只概括‘存在两条路线’。分支出现条件与选项可见、可选条件是不同规则；选项规则与状态效果在详情中另写。这里完成可审核的选择结构和触发规则；效果数值、关系变化、后续路线与伏笔仍在详情中展开。生成或修改详情必须原样沿用已确认清单 branchPlan 的触发方式、时机、triggerRule、条件、选项 id 和 label；不能静默增删、换名或改变出现规则。";
+
+export const RULE_AUTHORING_GUIDANCE = "规则定义在人物与规则底座阶段前置：人物 dynamicAttributes 定义人物属性；ruleCatalog 统一定义玩家属性、关系数值、关键道具、Flag、关键事件及初值。目录可以按故事需要保持空数组，不为凑字段虚构道具或属性。当前目标不是规则底座时，只能引用 ruleAuthoringContext 中已审批且启用的定义与人物真实 ID；不得凭空新增属性 key、关系 key、道具 itemId、Flag key 或事件 eventId，也不得用未审批草稿作为生效规则。底座缺少必要定义时，应明确说明需先补充底座，不能伪造规则或把缺口改成 always；校验失败保留原有草稿。eligibilityRule、triggerRule、visibilityRule、unlockRule 分别表达结局资格、分支出现、选项可见和选项可选；阈值、持有数量、Flag 和事件须结构化，组合用 all/any/not，纯叙事判断显式使用 narrative 并保留 text，结局真正无门槛明确使用 {kind:'always'}。非隐藏选项没有额外可见门槛时 visibilityRule 允许显式 null；unlockRule 无门槛时明确 always，不能为 null。ALWAYS 分支允许 triggerRule=null。所有规则 key 都必须显式返回，不能省略后依赖默认值覆盖已有规则。结局资格、条件分支和实际选项门槛的 null 表示尚未映射，禁止将未完成值默认为 always。章节和选项的确定状态变化写入 stateEffects，使用 attributeDelta、relationshipDelta、grantItem、consumeItem、transferItem、setFlag、recordEvent，并继续保留原文说明；道具来源、消耗和转交必须明确。结局填写 resolutionPoint 结算时机和 priority 优先级，避免同时满足时含糊处理。初始世界 characterAttributes、playerAttributes、inventory、flags、historicalEvents 由已审批规则底座和人物初值投影，禁止独立生成不同值；这些字段不由 AI 局部填充。当前工作只做静态规划和检查，不执行 Runtime，也不能把 narrative 或路径近似检查写成已经通过的确定事实。";
+
+/** AI replacements must explicitly return rule keys; ordinary drafts keep nullable/default schemas. */
+export function requiredAuthoringFieldSchema(kind: EntityKind, key: string, schema: z.ZodType): z.ZodType {
+  const required = schema instanceof z.ZodDefault ? schema.unwrap() as z.ZodType : schema;
+  if (kind === "ending" && key === "eligibilityRule") return conditionSchema;
+  if (kind === "criticalBranch" && key === "triggerRule") return conditionSchema.nullable();
+  if (kind === "criticalBranch" && key === "choices" && required instanceof z.ZodArray && required.element instanceof z.ZodObject) {
+    return z.array(required.element.extend({ visibilityRule: conditionSchema.nullable(), unlockRule: conditionSchema, stateEffects: effectsSchema })).max(100);
+  }
+  return required;
+}
 
 /** Prevent a completed AI design set from collapsing to a single type; manual editing stays unrestricted. */
 export function endingTypesForTarget(blueprint: Blueprint, targetId: string): readonly typeof endingTypes[number][] {
@@ -39,7 +54,7 @@ export function endingDesignContext(blueprint: Blueprint): unknown {
       return {
         name: item.name, purpose: item.purpose,
         designState: !authored ? "UNWRITTEN" : row.status === "APPROVED" ? "APPROVED" : "PROPOSED",
-        ...(authored ? { endingType: row.content.endingType, outcome: row.content.outcome, themeMeaning: row.content.themeMeaning, prerequisites: row.content.prerequisites } : {}),
+        ...(authored ? { endingType: row.content.endingType, outcome: row.content.outcome, themeMeaning: row.content.themeMeaning, prerequisites: row.content.prerequisites, eligibilityRule: row.content.eligibilityRule, resolutionPoint: row.content.resolutionPoint, priority: row.content.priority } : {}),
       };
     }),
   };
