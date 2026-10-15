@@ -5,6 +5,7 @@ import type { Blueprint, Content, EntityKind, FieldDefinition, WorkflowEntity } 
 import { endingOptions, fieldPresentation, friendlyFieldLabel } from "./workflowFields";
 import { InitialRuleSummary, NumberDraftContext, NumberValue, RuleCatalogEditor, RuleConditionEditor, RuleEffectsEditor } from "./RuleEditors";
 import type { RuleCatalog, RuleCondition, RuleEffect } from "../../shared/workflowRules";
+import { useScriptDraftKey } from "./scriptDraftScope";
 
 type Json = Content[string];
 type JsonRow = Record<string, Json>;
@@ -68,7 +69,7 @@ interface Entry { key: string; text: string }
 const MAX_TEXT_ENTRIES = 500;
 const MAX_ENTRY_LENGTH = 5000;
 export function TextEntries({ label, value, onChange, disabled, scope, example, multiline = false }: { label: string; value: string[]; onChange: (value: string[]) => void; disabled: boolean; scope: string; example: string; multiline?: boolean }) {
-  const journal = `chronicle.workflow.list.${scope}`;
+  const journal = useScriptDraftKey(`chronicle.workflow.list.${scope}`);
   const [rows, setRows] = useState<Entry[]>(() => {
     try { const saved = JSON.parse(localRead(journal) ?? "null") as Entry[] | null; if (Array.isArray(saved) && saved.every((row) => typeof row.key === "string" && typeof row.text === "string")) return saved; } catch { /* Fall back to the saved document. */ }
     return value.map((text) => ({ key: newKey(), text }));
@@ -112,7 +113,7 @@ export function ReferenceChoices({ label, value, candidates, onChange, disabled 
 export function FormField({ field, kind, value, disabled, candidates, scope, onChange, locations = [], onError = () => {} }: { field: FieldDefinition; kind: EntityKind | "storyInput"; value: unknown; disabled: boolean; candidates: WorkflowEntity[]; scope: string; onChange: (value: unknown) => void; locations?: string[]; onError?: (key: string, message: string | null) => void }) {
   const presentation = fieldPresentation(kind, field);
   const raw = String(value ?? "");
-  const nameJournal = `chronicle.workflow.name.${scope}`;
+  const nameJournal = useScriptDraftKey(`chronicle.workflow.name.${scope}`);
   const isEntityName = field.key === "name" && kind !== "storyInput";
   const recoveredName = isEntityName ? localRead(nameJournal) : null;
   const [scalar, setScalar] = useState(recoveredName ?? raw);
@@ -136,7 +137,8 @@ function SmallText({ label, value, disabled, onChange, long = false, example }: 
 interface StructuredProps { field: FieldDefinition; entity: WorkflowEntity; blueprint: Blueprint; candidates: WorkflowEntity[]; value: unknown; disabled: boolean; onChange: (value: Json) => void; onError: (key: string, message: string | null) => void }
 export function StructuredField(props: StructuredProps) {
   const { field, entity, blueprint, candidates, value, disabled, onChange, onError } = props;
-  const journal = `chronicle.workflow.field.${entity.id}.${field.key}`;
+  const journal = useScriptDraftKey(`chronicle.workflow.field.${entity.id}.${field.key}`);
+  const keyValuesJournal = useScriptDraftKey(`chronicle.workflow.keyvalues.${entity.id}.${field.key}`);
   const savedValue = value === undefined ? emptyContent(entity.kind)[field.key] : value;
   const initial = () => { try { const recovery = localRead(journal); if (recovery !== null) { const parsed = JSON.parse(recovery) as Json; if (canRenderStructured(field, parsed)) return parsed; } } catch { /* Preserve malformed raw text in the advanced editor. */ } return savedValue as Json; };
   const [draft, setDraft] = useState<Json>(initial);
@@ -160,7 +162,7 @@ export function StructuredField(props: StructuredProps) {
   }
   function validateRaw(next: string) {
     setRaw(next);
-    try { if (validate(JSON.parse(next) as Json, next)) { localWrite(`chronicle.workflow.keyvalues.${entity.id}.${field.key}`, null); setAdvancedRevision((revision) => revision + 1); } }
+    try { if (validate(JSON.parse(next) as Json, next)) { localWrite(keyValuesJournal, null); setAdvancedRevision((revision) => revision + 1); } }
     catch (problem) { const message = problem instanceof Error ? problem.message : "JSON 无法读取"; localInvalid.current = true; setError(message); onError(journal, message); localWrite(journal, next); }
   }
   const rows = Array.isArray(draft) ? draft as JsonRow[] : [];
@@ -195,7 +197,7 @@ export function StructuredField(props: StructuredProps) {
 
 function KeyValueEditor({ value, disabled, scope, mode, onChange, onDraftError }: { value: JsonRow; disabled: boolean; scope: string; mode: "number" | "flag" | "json"; onChange: (value: JsonRow) => void; onDraftError: (message: string | null) => void }) {
   type Parameter = { id: string; key: string; value: Json; complex: boolean };
-  const journal = `chronicle.workflow.keyvalues.${scope}`;
+  const journal = useScriptDraftKey(`chronicle.workflow.keyvalues.${scope}`);
   const recovery = useRef<Parameter[] | null>(null);
   const [rows, setRows] = useState<Parameter[]>(() => {
     try { const saved = JSON.parse(localRead(journal) ?? "null") as Parameter[] | null; if (Array.isArray(saved) && saved.every((row) => row && typeof row.id === "string" && typeof row.key === "string")) { recovery.current = saved; return saved; } } catch { /* Preserve the saved document if the client journal is unreadable. */ }

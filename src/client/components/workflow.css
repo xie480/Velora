@@ -190,6 +190,13 @@
 .workflow-header .eyebrow>span { color:var(--accent); }
 .workflow-header h1 { max-width:740px; margin:9px 0 0; font:400 clamp(25px,2.4vw,39px)/1.35 var(--font-display); letter-spacing:-.025em; overflow-wrap:anywhere; }
 .workflow-header__actions { flex:0 0 auto; max-width:none; gap:14px; }
+.workflow-header__actions .workflow-save-script, .workflow-header__actions .workflow-save-version { min-height:44px; }
+@media (max-width:760px) {
+  .workflow-header { flex-wrap:wrap; }
+  .workflow-header__actions:has(.workflow-save-script) { width:100%; flex-direction:row; justify-content:flex-start; gap:8px; }
+  .workflow-header__actions .workflow-save { flex:1 0 100%; max-width:none; width:100%; justify-content:flex-start; text-align:left; }
+  .workflow-header__actions .workflow-save-script, .workflow-header__actions .workflow-save-version { flex:1; font-size:12px; white-space:nowrap; }
+}
 .workflow-actions { gap:10px; }
 .workflow-page .quiet-button,.workflow-page .primary-button { min-height:44px; font-size:14px; }
 .workflow-page .icon-button { min-width:44px; min-height:44px; }

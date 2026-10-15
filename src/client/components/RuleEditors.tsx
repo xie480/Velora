@@ -4,13 +4,14 @@ import { Plus, Trash2, Undo2 } from "lucide-react";
 import type { Blueprint } from "../../shared/workflow";
 import { buildInitialRuleState, conditionSchema, evaluateCondition, validateCondition } from "../../shared/workflowRules";
 import type { RuleCatalog, RuleCondition, RuleEffect } from "../../shared/workflowRules";
+import { useScriptDraftKey } from "./scriptDraftScope";
 
 export const NumberDraftContext = createContext<{ scope: string; onError: (key: string, message: string | null) => void } | null>(null);
 const newKey = (prefix: string) => `${prefix}_${crypto.randomUUID().replaceAll("-", "")}`;
 function localRead(key: string): string | null { try { return localStorage.getItem(key); } catch { return null; } }
 function localWrite(key: string, raw: string | null) { try { if (raw === null) localStorage.removeItem(key); else localStorage.setItem(key, raw); } catch { /* In-memory error guards still prevent saving incomplete number drafts. */ } }
 function useRowKeys(scope: string, length: number) {
-  const journal = `chronicle.workflow.ruleRowKeys.${scope}`;
+  const journal = useScriptDraftKey(`chronicle.workflow.ruleRowKeys.${scope}`);
   const keys = useRef<string[] | null>(null);
   if (!keys.current) {
     try { const saved = JSON.parse(localRead(journal) ?? "null") as unknown; keys.current = Array.isArray(saved) && saved.every((key) => typeof key === "string") ? saved : []; } catch { keys.current = []; }
@@ -24,7 +25,7 @@ function useRowKeys(scope: string, length: number) {
 export function NumberValue({ label, value, disabled, onChange, scope, integer = false }: { label: string; value: unknown; disabled: boolean; onChange: (value: number) => void; scope: string; integer?: boolean }) {
   const context = useContext(NumberDraftContext);
   const id = useId();
-  const journal = `chronicle.workflow.number.${context?.scope ?? "form"}.${scope}`;
+  const journal = useScriptDraftKey(`chronicle.workflow.number.${context?.scope ?? "form"}.${scope}`);
   const savedText = typeof value === "number" ? String(value) : "0";
   const [raw, setRaw] = useState(() => localRead(journal) ?? savedText);
   const [error, setError] = useState<string | null>(null);

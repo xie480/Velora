@@ -55,6 +55,7 @@ test("新建空白剧本与切换原子保留各自草稿、隔离历史并拒�
   assert.notEqual(newId, "script-legacy");
   assert.equal(fresh.revision, before.revision + 1);
   assert.equal(fresh.blueprint.metadata.title, "第二个剧本");
+  assert.equal(fresh.blueprint.storyInput.name, "第二个剧本", "创建时的名称应进入基础表单，后续编辑不能重置为未命名");
   assert.notEqual(fresh.blueprint.metadata.id, before.blueprint.metadata.id);
   assert.equal(fresh.blueprint.storyInput.outline, "");
   assert.equal(fresh.blueprint.blueprintVersion, 0);

@@ -2,14 +2,28 @@ import { useEffect, useSyncExternalStore } from "react";
 
 const API_ROOT = "/api/workflow";
 const JOURNAL_KEY = "chronicle.workflow.unsaved.v1";
+const WINDOW_KEY = "chronicle.workflow.window.v1";
 const AUTO_SAVE_DELAY_MS = 700;
 const POLL_INTERVAL_MS = 1000;
+
+function journalKeyForWindow(): string {
+  try {
+    const savedId = sessionStorage.getItem(WINDOW_KEY);
+    const windowId = savedId && /^[a-zA-Z0-9_-]{1,100}$/.test(savedId) ? savedId : crypto.randomUUID();
+    sessionStorage.setItem(WINDOW_KEY, windowId);
+    return `${JOURNAL_KEY}.window.${windowId}`;
+  } catch {
+    // Older/non-browser clients retain recovery; journal() guards shared-key ownership.
+    return JOURNAL_KEY;
+  }
+}
 
 export type SaveState = "loading" | "saved" | "dirty" | "saving" | "failed" | "conflict";
 export interface WorkflowResponse<TBlueprint, TVersion> {
   blueprint: TBlueprint;
   revision: number;
   versions: TVersion[];
+  activeScriptId?: string;
 }
 export interface PendingCommand {
   key: string;
@@ -55,17 +69,36 @@ export class WorkflowController<TBlueprint, TVersion> {
   private initialized = false;
   private loading: Promise<void> | null = null;
   private journalRevision: number | null = null;
+  private draftScriptId: string | null = null;
   private journalConflict = false;
   private pollError = false;
+  private journalKey: string;
+  private journalValue: string | null = null;
 
-  constructor() {
+  constructor(journalKey = journalKeyForWindow()) {
+    this.journalKey = journalKey;
     try {
-      const journal = JSON.parse(localStorage.getItem(JOURNAL_KEY) ?? "null") as { revision?: number; pending?: PendingCommand[]; conflict?: boolean } | null;
+      let raw = localStorage.getItem(this.journalKey);
+      if (raw === null && this.journalKey !== JOURNAL_KEY) {
+        const legacy = localStorage.getItem(JOURNAL_KEY);
+        if (legacy !== null) {
+          raw = legacy;
+          try { localStorage.setItem(this.journalKey, legacy); }
+          catch { this.journalKey = JOURNAL_KEY; }
+          // Remove the legacy record only after its recovery copy is durable and unchanged.
+          if (this.journalKey !== JOURNAL_KEY && localStorage.getItem(JOURNAL_KEY) === legacy) {
+            try { localStorage.removeItem(JOURNAL_KEY); } catch { /* The copied draft remains recoverable. */ }
+          }
+        }
+      }
+      this.journalValue = raw;
+      const journal = JSON.parse(raw ?? "null") as { revision?: number; pending?: PendingCommand[]; conflict?: boolean; scriptId?: string } | null;
       if (journal && Number.isInteger(journal.revision) && Array.isArray(journal.pending)) {
         const pending = journal.pending.filter((entry) => typeof entry.key === "string" && entry.command && typeof entry.command === "object" && Number.isInteger(entry.sequence));
         this.state = { ...this.state, pending };
         this.sequence = pending.reduce((max, entry) => Math.max(max, entry.sequence), 0);
         this.journalRevision = journal.revision ?? null;
+        this.draftScriptId = journal.scriptId ?? null;
         this.journalConflict = journal.conflict === true;
       }
     } catch { /* A malformed local recovery journal must never replace the server document. */ }
@@ -85,10 +118,18 @@ export class WorkflowController<TBlueprint, TVersion> {
 
   private journal() {
     try {
-      if (!this.state.pending.length) localStorage.removeItem(JOURNAL_KEY);
-      else localStorage.setItem(JOURNAL_KEY, JSON.stringify({ revision: this.state.response?.revision ?? this.journalRevision, pending: this.state.pending, conflict: this.state.saveState === "conflict" }));
+      const stored = localStorage.getItem(this.journalKey);
+      if (!this.state.pending.length) {
+        if (stored !== null && stored === this.journalValue) localStorage.removeItem(this.journalKey);
+        this.journalValue = null;
+      } else {
+        if (stored !== null && stored !== this.journalValue) throw new Error("Another window owns this recovery journal");
+        const next = JSON.stringify({ revision: this.state.response?.revision ?? this.journalRevision, scriptId: this.draftScriptId, pending: this.state.pending, conflict: this.state.saveState === "conflict" });
+        localStorage.setItem(this.journalKey, next);
+        this.journalValue = next;
+      }
     } catch {
-      this.publish({ error: "浏览器无法保存未提交草稿备份；请先手动保存，再关闭页面。" });
+      this.publish({ error: "浏览器无法保存未提交草稿备份，或备份已由其他窗口更新；请先手动保存，再关闭页面。" });
     }
   }
 
@@ -98,7 +139,9 @@ export class WorkflowController<TBlueprint, TVersion> {
     this.loading = (async () => {
       try {
         const response = await workflowRequest<WorkflowResponse<TBlueprint, TVersion>>();
-        const conflict = this.state.pending.length > 0 && (this.journalConflict || this.journalRevision !== response.revision);
+        // Journals written before script management belong to the migrated legacy script only.
+        if (this.state.pending.length && !this.draftScriptId) this.draftScriptId = response.activeScriptId ? "script-legacy" : null;
+        const conflict = this.state.pending.length > 0 && (this.journalConflict || this.journalRevision !== response.revision || this.draftScriptId !== (response.activeScriptId ?? null));
         this.publish({ response, saveState: conflict ? "conflict" : this.state.pending.length ? "dirty" : "saved", error: conflict ? "恢复的本地草稿与服务器版本不同。草稿已保留，请先检查差异并决定如何应用。" : null });
         this.initialized = true;
         if (this.state.pending.length && !conflict) this.scheduleSave();
@@ -110,6 +153,7 @@ export class WorkflowController<TBlueprint, TVersion> {
   }
 
   setDraft(key: string, command: Record<string, unknown>) {
+    if (!this.state.pending.length) this.draftScriptId = this.state.response?.activeScriptId ?? null;
     const entry = { key, command, sequence: ++this.sequence };
     this.publish({ pending: [...this.state.pending.filter((item) => item.key !== key), entry], saveState: this.state.saveState === "conflict" ? "conflict" : "dirty" });
     this.journal();
@@ -174,6 +218,29 @@ export class WorkflowController<TBlueprint, TVersion> {
 
   command(command: Record<string, unknown>) { return this.mutate("/commands", { command }); }
 
+  hasForeignDrafts() {
+    return this.state.pending.length > 0 && this.draftScriptId !== (this.state.response?.activeScriptId ?? null);
+  }
+
+  /** Returning to the owner of a recovered journal authorizes navigation only, never its replay. */
+  openScript(scriptId: string) {
+    if (!this.hasForeignDrafts()) return this.mutate(`/scripts/${encodeURIComponent(scriptId)}/open`, {});
+    if (scriptId !== this.draftScriptId) return Promise.reject(new Error("请先打开草稿所属剧本或处理保留草稿，再切换其他剧本。"));
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    return this.serial(async () => {
+      try {
+        this.publish({ busy: true, error: null });
+        const latest = await workflowRequest<WorkflowResponse<TBlueprint, TVersion>>();
+        const response = await workflowRequest<WorkflowResponse<TBlueprint, TVersion>>(`/scripts/${encodeURIComponent(scriptId)}/open`, {
+          method: "POST", body: JSON.stringify({ revision: latest.revision }),
+        });
+        this.publish({ response, busy: false, saveState: "conflict", error: "已回到草稿所属剧本。本地草稿仍保留，请检查差异后决定是否应用。" });
+        this.journal();
+        return response;
+      } catch (error) { this.fail(error); throw error; }
+    });
+  }
+
   /** Cancelling never submits drafts or grants permission to replay them against a newer document. */
   cancelGeneration(expectedToken: string, tokenOf: (blueprint: TBlueprint) => string | null) {
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
@@ -222,6 +289,9 @@ export class WorkflowController<TBlueprint, TVersion> {
   }
 
   applyRecoveredDrafts() {
+    if (this.state.pending.length && this.draftScriptId !== (this.state.response?.activeScriptId ?? null)) {
+      return Promise.reject(new Error("恢复草稿属于另一部剧本。请先在剧本中心打开原剧本，再检查并应用草稿。"));
+    }
     this.publish({ saveState: this.state.pending.length ? "dirty" : "saved", error: null });
     this.journal();
     return this.flush();

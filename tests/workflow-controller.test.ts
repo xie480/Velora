@@ -10,27 +10,165 @@ class LocalDraftStorage {
 }
 
 interface TestDocument { value: string; generationToken?: string | null }
-interface FakeServer { revision: number; blueprint: TestDocument; versions: never[] }
+interface FakeServer { revision: number; blueprint: TestDocument; versions: never[]; activeScriptId?: string }
 function response(body: unknown, status = 200) { return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }); }
 
 function environment() {
   const storage = new LocalDraftStorage();
   const previousStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const previousSessionStorage = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
   const previousFetch = globalThis.fetch;
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: storage });
+  Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: undefined });
   const server: FakeServer = { revision: 0, blueprint: { value: "saved" }, versions: [] };
   const controllers: Array<WorkflowController<TestDocument, never>> = [];
   return {
     storage, server,
-    createController() { const controller = new WorkflowController<TestDocument, never>(); controllers.push(controller); return controller; },
+    useWindowSession(storage: LocalDraftStorage) { Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: storage }); },
+    createController(journalKey?: string) { const controller = new WorkflowController<TestDocument, never>(journalKey); controllers.push(controller); return controller; },
     cleanup() {
       for (const controller of controllers) controller.discardDrafts();
       globalThis.fetch = previousFetch;
       if (previousStorage) Object.defineProperty(globalThis, "localStorage", previousStorage);
       else Reflect.deleteProperty(globalThis, "localStorage");
+      if (previousSessionStorage) Object.defineProperty(globalThis, "sessionStorage", previousSessionStorage);
+      else Reflect.deleteProperty(globalThis, "sessionStorage");
     },
   };
 }
+
+test("recovered drafts cannot be applied to a different script even after reloading", async (context) => {
+  const env = environment(); context.after(env.cleanup);
+  env.server.activeScriptId = "script-a";
+  let writes = 0;
+  globalThis.fetch = async (_url, init) => {
+    if (init?.method) { writes++; return response(env.server); }
+    return response(env.server);
+  };
+  const original = env.createController(); await original.initialize();
+  original.setDraft("value", { type: "edit", value: "only for script a" });
+  env.server.activeScriptId = "script-b";
+  env.server.revision = 1;
+  const recovered = env.createController(); await recovered.initialize();
+  await recovered.reloadKeepingDrafts();
+  await assert.rejects(async () => recovered.applyRecoveredDrafts(), /剧本/);
+  assert.equal(writes, 0);
+  assert.equal(recovered.getSnapshot().saveState, "conflict");
+  assert.equal(recovered.getSnapshot().pending[0].command.value, "only for script a");
+});
+
+test("a clean second window switching scripts cannot delete the first window's recoverable draft", async (context) => {
+  const env = environment(); context.after(env.cleanup);
+  env.server.activeScriptId = "script-a";
+  globalThis.fetch = async (_url, init) => {
+    if (init?.method) { env.server.activeScriptId = "script-b"; env.server.revision++; }
+    return response(env.server);
+  };
+  const windowA = env.createController("window-a"); await windowA.initialize();
+  const windowB = env.createController("window-b"); await windowB.initialize();
+  windowA.setDraft("value", { type: "edit", value: "first window draft" });
+  await windowB.openScript("script-b");
+  const refreshedA = env.createController("window-a"); await refreshedA.initialize();
+  assert.equal(refreshedA.getSnapshot().pending[0]?.command.value, "first window draft");
+  assert.equal(refreshedA.getSnapshot().saveState, "conflict");
+  assert.equal(refreshedA.hasForeignDrafts(), true);
+});
+
+test("two editing windows recover their own drafts without overwriting each other's backup", async (context) => {
+  const env = environment(); context.after(env.cleanup);
+  globalThis.fetch = async () => response(env.server);
+  const windowA = env.createController("window-a"); await windowA.initialize();
+  const windowB = env.createController("window-b"); await windowB.initialize();
+  windowA.setDraft("value", { type: "edit", value: "draft a" });
+  windowB.setDraft("value", { type: "edit", value: "draft b" });
+  const refreshedA = env.createController("window-a"); await refreshedA.initialize();
+  const refreshedB = env.createController("window-b"); await refreshedB.initialize();
+  assert.equal(refreshedA.getSnapshot().pending[0]?.command.value, "draft a");
+  assert.equal(refreshedB.getSnapshot().pending[0]?.command.value, "draft b");
+  windowB.discardDrafts();
+  const refreshedAgainA = env.createController("window-a"); await refreshedAgainA.initialize();
+  assert.equal(refreshedAgainA.getSnapshot().pending[0]?.command.value, "draft a");
+});
+
+test("shared-key fallback refuses to overwrite or remove a newer backup owned by another window", async (context) => {
+  const env = environment(); context.after(env.cleanup);
+  globalThis.fetch = async () => response(env.server);
+  const windowA = env.createController("shared-fallback"); await windowA.initialize();
+  const windowB = env.createController("shared-fallback"); await windowB.initialize();
+  windowA.setDraft("value", { type: "edit", value: "protected draft" });
+  windowB.discardDrafts();
+  windowB.setDraft("value", { type: "edit", value: "second draft stays in memory" });
+  assert.match(windowB.getSnapshot().error ?? "", /备份/);
+  assert.equal(windowB.getSnapshot().pending[0]?.command.value, "second draft stays in memory");
+  const reopened = env.createController("shared-fallback"); await reopened.initialize();
+  assert.equal(reopened.getSnapshot().pending[0]?.command.value, "protected draft");
+});
+
+test("window sessions persist separate recovery journals across refreshes", async (context) => {
+  const env = environment(); context.after(env.cleanup);
+  globalThis.fetch = async () => response(env.server);
+  const sessionA = new LocalDraftStorage();
+  const sessionB = new LocalDraftStorage();
+  env.useWindowSession(sessionA);
+  const windowA = env.createController(); await windowA.initialize();
+  env.useWindowSession(sessionB);
+  const windowB = env.createController(); await windowB.initialize();
+  windowA.setDraft("value", { type: "edit", value: "session a draft" });
+  windowB.setDraft("value", { type: "edit", value: "session b draft" });
+  env.useWindowSession(sessionA);
+  const refreshedA = env.createController(); await refreshedA.initialize();
+  env.useWindowSession(sessionB);
+  const refreshedB = env.createController(); await refreshedB.initialize();
+  assert.equal(refreshedA.getSnapshot().pending[0]?.command.value, "session a draft");
+  assert.equal(refreshedB.getSnapshot().pending[0]?.command.value, "session b draft");
+});
+
+test("legacy global recovery data migrates once without another window claiming or deleting it", async (context) => {
+  const env = environment(); context.after(env.cleanup);
+  env.server.activeScriptId = "script-a";
+  globalThis.fetch = async () => response(env.server);
+  env.storage.setItem("chronicle.workflow.unsaved.v1", JSON.stringify({ revision: 0, scriptId: "script-a", pending: [{ key: "value", command: { type: "edit", value: "legacy preserved" }, sequence: 1 }], conflict: true }));
+  const originalSession = new LocalDraftStorage();
+  env.useWindowSession(originalSession);
+  const original = env.createController(); await original.initialize();
+  assert.equal(original.getSnapshot().pending[0]?.command.value, "legacy preserved");
+  env.useWindowSession(new LocalDraftStorage());
+  const another = env.createController(); await another.initialize();
+  assert.equal(another.getSnapshot().pending.length, 0);
+  another.discardDrafts();
+  env.useWindowSession(originalSession);
+  const refreshed = env.createController(); await refreshed.initialize();
+  assert.equal(refreshed.getSnapshot().pending[0]?.command.value, "legacy preserved");
+  assert.equal(refreshed.getSnapshot().saveState, "conflict");
+});
+
+test("opening the original script preserves recovered drafts until explicitly applied", async (context) => {
+  const env = environment(); context.after(env.cleanup);
+  env.server.activeScriptId = "script-a";
+  const writes: string[] = [];
+  globalThis.fetch = async (url, init) => {
+    if (!init?.method) return response(env.server);
+    writes.push(String(url));
+    const body = JSON.parse(String(init.body));
+    assert.equal(body.revision, env.server.revision);
+    if (String(url).endsWith("/open")) env.server.activeScriptId = "script-a";
+    else env.server.blueprint.value = body.command.value;
+    env.server.revision++;
+    return response(env.server);
+  };
+  const original = env.createController(); await original.initialize();
+  original.setDraft("value", { type: "edit", value: "original script draft" });
+  env.server.activeScriptId = "script-b"; env.server.revision = 2;
+  const recovered = env.createController(); await recovered.initialize();
+  await recovered.openScript("script-a");
+  assert.equal(recovered.getSnapshot().response?.activeScriptId, "script-a");
+  assert.equal(recovered.getSnapshot().pending.length, 1);
+  assert.equal(recovered.getSnapshot().saveState, "conflict");
+  assert.deepEqual(writes, ["/api/workflow/scripts/script-a/open"]);
+  await recovered.applyRecoveredDrafts();
+  assert.equal(recovered.getSnapshot().pending.length, 0);
+  assert.equal(recovered.getSnapshot().response?.blueprint.value, "original script draft");
+});
 
 test("revision conflict remains explicit after reloading latest data and reopening the page", async (context) => {
   const env = environment(); context.after(env.cleanup);

@@ -170,6 +170,7 @@ export function createWorkflowScript(expectedRevision: number, title: string): W
     const current = assertWorkingRevision(expectedRevision);
     assertCanSwitch(current.blueprint);
     const blueprint = createBlueprint(title);
+    blueprint.storyInput.name = title;
     const json = serializeBlueprint(blueprint);
     const scriptId = `script-${randomUUID()}`;
     const now = Date.now();
