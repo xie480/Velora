@@ -284,6 +284,9 @@ export function applyWorkflowCommand(input: Blueprint, commandInput: WorkflowCom
     }
     // Previously authored entities stay in the document even when disabled by the user.
     const retained = plan.items.filter((item) => !newIds.has(item.id) && allEntities(blueprint).some((row) => row.id === item.id && (row.revision > 0 || row.status !== "DRAFT"))).map((item) => ({ ...item, enabled: false, required: false, userModified: true }));
+    if (plan.stageId !== "branches" && !command.items.some((item) => item.enabled && item.required)) {
+      throw new WorkflowError("本阶段至少需要一个启用的必需项目；请先补充替代项再删除或停用最后一项");
+    }
     const removableIds = new Set(plan.items.filter((item) => !newIds.has(item.id) && !retained.some((row) => row.id === item.id)).map((item) => item.id));
     if (allEntities(blueprint).some((row) => !removableIds.has(row.id) && contentReferenceIds(row).some((id) => removableIds.has(id)))) throw new WorkflowError("清单项目仍被其他内容引用，不能移除；请先处理引用");
     blueprint.characters = blueprint.characters.filter((row) => !removableIds.has(row.id)); blueprint.endings = blueprint.endings.filter((row) => !removableIds.has(row.id)); blueprint.criticalBranches = blueprint.criticalBranches.filter((row) => !removableIds.has(row.id)); blueprint.gameSystems = blueprint.gameSystems.filter((row) => !removableIds.has(row.id));

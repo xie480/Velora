@@ -505,3 +505,13 @@ test("实体名称同步到规范清单，后续只改定位并确认不会回�
   assert.equal(bp.characters[0].name, "Eve");
   assert.equal(bp.workflowState.outlinePlans.find((row) => row.id === plan.id)!.items.find((row) => row.id === alice.id)!.name, "Eve");
 });
+
+test("人物规划不能保存为空或没有启用必需项", () => {
+  let bp = confirm(approve(base(), "story-bible"), "story");
+  bp = approvePlan(bp, "outline-characters", planResult("character", ["Alice", "Bob"]));
+  const plan = bp.workflowState.outlinePlans.find((row) => row.id === "outline-characters")!;
+
+  assert.throws(() => applyWorkflowCommand(bp, { type: "updateOutline", outlineId: plan.id, items: [] }), /至少需要一个启用的必需项目/);
+  assert.throws(() => applyWorkflowCommand(bp, { type: "updateOutline", outlineId: plan.id, items: plan.items.map((item) => ({ ...item, enabled: false })) }), /至少需要一个启用的必需项目/);
+  assert.equal(bp.workflowState.outlinePlans.find((row) => row.id === plan.id)!.items.length, 2, "拒绝更新时保留原清单");
+});
