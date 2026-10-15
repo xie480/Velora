@@ -441,7 +441,7 @@ test("Schema v1 迁移保留旧出场意向与正文，修正关联方向并使�
   const originalBytes = JSON.stringify(legacy);
   const migrated = migrateBlueprint(legacy) as Blueprint;
   assert.equal(JSON.stringify(legacy), originalBytes);
-  assert.equal(migrated.schemaVersion, 3);
+  assert.equal(migrated.schemaVersion, 4);
   const nextOutline = migrated.workflowState.outlinePlans.find((plan) => plan.stageId === "characters")!;
   assert.equal(Object.hasOwn(nextOutline.items[0], "volumeNumbers"), false);
   assert.ok(nextOutline.items[0].purpose.includes("旧版出场意向"));
@@ -478,7 +478,7 @@ test("基础输入虚拟目标可保存选择与填充任务，取消保留 Stor
   const selected = applyWorkflowCommand(bp, { type: "select", stageId: "story", objectId: "story-input" });
   assert.equal(selected.workflowState.selectedObjectId, "story-input");
   assert.throws(() => applyWorkflowCommand(bp, { type: "select", stageId: "characters", objectId: "story-input" }), /阶段/);
-  selected.workflowState.activeGeneration = { targetId: "story-input", token: "fill-story-token", startedAt: new Date().toISOString(), previousStatus: selected.storyBible.status };
+  selected.workflowState.activeGeneration = { targetId: "story-input", token: "fill-story-token", startedAt: new Date().toISOString(), previousStatus: selected.storyBible.status, providerContext: null };
   assert.deepEqual(validateBlueprintStructure(selected), []);
   const cancelled = failGeneration(selected, "基础输入填充已取消");
   assert.equal(cancelled.workflowState.activeGeneration, null);
@@ -514,4 +514,28 @@ test("人物规划不能保存为空或没有启用必需项", () => {
   assert.throws(() => applyWorkflowCommand(bp, { type: "updateOutline", outlineId: plan.id, items: [] }), /至少需要一个启用的必需项目/);
   assert.throws(() => applyWorkflowCommand(bp, { type: "updateOutline", outlineId: plan.id, items: plan.items.map((item) => ({ ...item, enabled: false })) }), /至少需要一个启用的必需项目/);
   assert.equal(bp.workflowState.outlinePlans.find((row) => row.id === plan.id)!.items.length, 2, "拒绝更新时保留原清单");
+});
+
+test("人物规划保留硬预设并允许 AI 取舍候选", () => {
+  let bp = base();
+  bp = applyWorkflowCommand(bp, {
+    type: "updateStoryInput",
+    input: { ...bp.storyInput, presetCharacters: ["Alice：失踪者的姐姐"], candidateCharacters: ["Bob：掌握旧案线索", "Dana：可能与主线无关"] },
+  });
+  bp = confirm(approve(bp, "story-bible"), "story");
+  const generatedItems = [
+    { name: "Bob", kind: "character", source: "AI", purpose: "连接旧案与失踪事件", required: true, enabled: true, relatedIds: [] },
+    { name: "Carol", kind: "character", source: "AI", purpose: "提供调查所需的反方视角", required: true, enabled: true, relatedIds: [] },
+  ];
+  bp = generated(bp, "outline-characters", { items: generatedItems });
+  const plan = bp.workflowState.outlinePlans.find((row) => row.id === "outline-characters")!;
+  const alice = plan.items.find((item) => item.name === "Alice")!;
+  const bob = plan.items.find((item) => item.name === "Bob")!;
+  assert.equal(alice.source, "USER");
+  assert.equal(alice.enabled && alice.required, true);
+  assert.equal(bob.source, "USER");
+  assert.equal(bob.required, false);
+  assert.equal(plan.items.some((item) => item.name === "Dana"), false, "AI 可以不纳入候选人物");
+  assert.match(JSON.stringify(getGenerationTarget(bp, plan.id).context), /Dana/);
+  assert.throws(() => applyWorkflowCommand(bp, { type: "updateOutline", outlineId: plan.id, items: plan.items.filter((item) => item.id !== alice.id) }), /必须保留预设人物/);
 });

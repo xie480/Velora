@@ -68,28 +68,36 @@ test("七阶段经真实 Workflow API 与 SQLite 完成 Finalize，导出重导�
     return state;
   }
   async function command(command: WorkflowCommand): Promise<void> { await post("/commands", { command }); }
-  async function generate(targetId: string): Promise<void> {
-    await post("/generate", { targetId }, 202);
+  async function waitForGeneration(): Promise<void> {
     for (let attempt = 0; attempt < 100; attempt++) {
       state = await (await routes.request("/")).json() as WorkflowResponse;
       if (!state.blueprint.workflowState.activeGeneration) break;
       await delay(5);
     }
     assert.equal(state.blueprint.workflowState.activeGeneration, null);
+  }
+  async function generate(targetId: string): Promise<void> {
+    await post("/generate", { targetId }, 202);
+    await waitForGeneration();
     const target = targetId === "blueprint-review" ? state.blueprint.workflowState.review : state.blueprint.workflowState.outlinePlans.find((row) => row.id === targetId) ?? allEntities(state.blueprint).find((row) => row.id === targetId)!;
     assert.equal(target.status, "PENDING_REVIEW", JSON.stringify(target));
   }
   async function approveEntity(id: string): Promise<void> { await generate(id); await command({ type: "approveEntity", entityId: id }); }
   async function approveOutline(id: string): Promise<void> {
-    const beforeCalls = modelCalls;
-    await generate(id);
+    const plan = state.blueprint.workflowState.outlinePlans.find((row) => row.id === id)!;
+    if (plan.status !== "PENDING_REVIEW") await generate(id);
     const beforeCount = allEntities(state.blueprint).length;
+    const callsBeforeApproval = modelCalls;
     await command({ type: "approveOutline", outlineId: id });
-    assert.equal(modelCalls, beforeCalls + 1, "确认清单不会隐式请求生成详情");
+    assert.equal(modelCalls, callsBeforeApproval, "确认清单不会隐式请求生成详情");
     assert.ok(allEntities(state.blueprint).length >= beforeCount);
   }
   await command({ type: "updateStoryInput", input: { ...state.blueprint.storyInput, name: "学院照片调查", genre: "悬疑", outline: "调查照片与旧校园秘密", presetCharacters: ["Alice", "Bob"] } });
-  await approveEntity("story-bible"); await command({ type: "confirmStage", stageId: "story" });
+  await approveEntity("story-bible");
+  const callsBeforeStoryConfirmation = modelCalls;
+  await post("/commands", { command: { type: "confirmStage", stageId: "story" } }, 202);
+  await waitForGeneration();
+  assert.equal(modelCalls, callsBeforeStoryConfirmation + 1, "首次确认基础设定会启动一次人物规划");
   await approveOutline("outline-characters");
   assert.equal(state.blueprint.characters.every((row) => row.status === "DRAFT"), true);
   for (const character of state.blueprint.characters) await approveEntity(character.id);

@@ -3,7 +3,7 @@ import { boundedReviewIssues, getStoryRequirements, runNarrativeQualityChecks } 
 import {
   BLUEPRINT_SCHEMA_VERSION, allEntities, allowedReferenceEntities, blueprintSchema, entityStage, rebuildBlueprintDependencies, contentReferenceIds, contentSchemas,
   emptyContent, entityApprovalErrors, entityFields, missingRequiredStoryInputFields, outlineItemSchema, reviewIssueSchema, stageIds,
-  storyInputSchema, storyInputToBibleIntent, validateBlueprintStructure, workflowCommandSchema,
+  characterIntentName, normalizeCharacterName, storyInputSchema, storyInputToBibleIntent, validateBlueprintStructure, workflowCommandSchema,
 } from "./workflow.js";
 import { fullEntityContext, outlineContext, referenceContext, WORKFLOW_CONTEXT_GUIDANCE } from "./workflowContext.js";
 import type {
@@ -191,8 +191,23 @@ function validateOutline(blueprint: Blueprint, plan: OutlinePlan): void {
   if (plan.items.some((item) => item.kind !== plannedKinds[plan.stageId])) throw new WorkflowError("清单只能包含本阶段对应类型");
   if (plan.stageId !== "branches" && !plan.items.some((item) => item.enabled && item.required)) throw new WorkflowError("本阶段至少需要一个启用的必需项目");
   if (plan.items.some((item) => !item.purpose.trim())) throw new WorkflowError("每个规划项目必须说明存在目的");
+  if (plan.stageId === "characters") validateCharacterPresets(blueprint, plan.items);
   const ids = new Set(allowedReferenceEntities(blueprint, plan).map((row) => row.id));
   if (plan.items.some((item) => item.relatedIds.some((id) => !ids.has(id)))) throw new WorkflowError("规划项目只能引用本清单允许的前置对象");
+}
+function matchesCharacterIntent(itemName: string, intent: string): boolean {
+  const intentName = characterIntentName(intent);
+  return normalizeCharacterName(itemName) === normalizeCharacterName(intentName) || normalizeCharacterName(itemName) === normalizeCharacterName(intent);
+}
+function validateCharacterPresets(blueprint: Blueprint, items: OutlineItem[]): void {
+  for (const requirement of blueprint.storyBible.content.presetCharacters as string[]) {
+    if (!requirement.trim()) continue;
+    const name = characterIntentName(requirement);
+    const item = items.find((candidate) => matchesCharacterIntent(candidate.name, requirement));
+    if (!item || item.source !== "USER" || !item.enabled || !item.required) {
+      throw new WorkflowError(`人物清单必须保留预设人物“${name}”，并设为启用的必需项`);
+    }
+  }
 }
 function validateAdditionItem(blueprint: Blueprint, outlineId: string, item: OutlineItem, sourceOwner?: WorkflowEntity): OutlinePlan {
   const plan = findOutline(blueprint, outlineId);
@@ -287,6 +302,7 @@ export function applyWorkflowCommand(input: Blueprint, commandInput: WorkflowCom
     if (plan.stageId !== "branches" && !command.items.some((item) => item.enabled && item.required)) {
       throw new WorkflowError("本阶段至少需要一个启用的必需项目；请先补充替代项再删除或停用最后一项");
     }
+    if (plan.stageId === "characters") validateCharacterPresets(blueprint, command.items);
     const removableIds = new Set(plan.items.filter((item) => !newIds.has(item.id) && !retained.some((row) => row.id === item.id)).map((item) => item.id));
     if (allEntities(blueprint).some((row) => !removableIds.has(row.id) && contentReferenceIds(row).some((id) => removableIds.has(id)))) throw new WorkflowError("清单项目仍被其他内容引用，不能移除；请先处理引用");
     blueprint.characters = blueprint.characters.filter((row) => !removableIds.has(row.id)); blueprint.endings = blueprint.endings.filter((row) => !removableIds.has(row.id)); blueprint.criticalBranches = blueprint.criticalBranches.filter((row) => !removableIds.has(row.id)); blueprint.gameSystems = blueprint.gameSystems.filter((row) => !removableIds.has(row.id));
@@ -410,10 +426,15 @@ export function getGenerationTarget(blueprint: Blueprint, targetId: string): { k
     approvedEntities: referenceContext(blueprint, owner, sourceRows.filter((row) => row.status === "APPROVED" && enabledEntity(blueprint, row)), targetId === "blueprint-review" ? "review" : "authoring"),
     outlineScopes: scopes.map((scope) => ({ ...outlineContext(scope, targetId === "blueprint-review" ? "full" : "summary"), kind: plannedKinds[scope.stageId] })),
     contextPolicy: WORKFLOW_CONTEXT_GUIDANCE,
-    constraints: "只进行游戏开始前的静态创作规划。后续创作的故事事实与用户约束以已审批 Story Bible 为准，并只引用上下文中允许且已审批的前置对象；不得把后置结局、卷章、分支或系统绑定到前置设定。必须保留并落实 Story Bible 中的预设人物和预设结局；预设事件、分支、必须内容和禁改设定应落实到合适的章节或分支详情。预设文字是创作要求，不是正式对象 ID 或引用。未采用的可选草稿和已禁用人物不参与初始世界状态。禁止正文、对白、Runtime、Scene、Agent 或时间 Tick。",
+    constraints: "只进行游戏开始前的静态创作规划。后续创作的故事事实与用户约束以已审批 Story Bible 为准，并只引用上下文中允许且已审批的前置对象；不得把后置结局、卷章、分支或系统绑定到前置设定。必须保留并落实 Story Bible 中的预设人物和预设结局；人物候选是可选参考，允许按剧情需要纳入或舍弃；预设事件、分支、必须内容和禁改设定应落实到合适的章节或分支详情。预设文字是创作要求，不是正式对象 ID 或引用。未采用的可选草稿和已禁用人物不参与初始世界状态。禁止正文、对白、Runtime、Scene、Agent 或时间 Tick。",
   };
   if (targetId === "blueprint-review") return { kind: "review", schema: reviewResultSchema, context: { ...sharedContext, checks: runBlueprintChecks(blueprint) }, prompt: "检查故事、人物、结局、关键分支、伏笔和章节一致性。仅返回 issues；ERROR 是阻塞问题，WARNING 是风险，SUGGESTION 是优化建议。不要生成新的主要内容。" };
-  if (plan) return { kind: "outline", schema: outlineResultSchema, context: { ...sharedContext, stageId: plan.stageId, parentId: plan.parentId, existingItems: outlineContext(plan).items }, prompt: `只规划 ${plan.name}，项目类型固定为 ${plannedKinds[plan.stageId]}，作用范围固定为当前阶段/章节。每个项目说明目的与引用，用户预设用 USER 来源，建议新增用 AI 来源。不生成详情，不返回 ID 或审批状态。分支可为空以表示本章无必要关键分支。系统可列 enabled=false 的不建议项目。` };
+  if (plan) {
+    const characterPrompt = plan.stageId === "characters"
+      ? "人物阶段必须将 Story Bible 的每个 presetCharacters 预设人物纳入清单，使用作者原名、USER 来源、enabled=true、required=true。sourceCharacterCandidates 是可取舍候选；可以选择适合故事的候选，也可以完全不纳入，不适合的候选无需保留在清单中。纳入候选时使用 USER 来源且 required=false；新提出的人物使用 AI 来源。至少保留一个启用的必需人物。"
+      : "";
+    return { kind: "outline", schema: outlineResultSchema, context: { ...sharedContext, stageId: plan.stageId, parentId: plan.parentId, existingItems: outlineContext(plan).items }, prompt: [`只规划 ${plan.name}，项目类型固定为 ${plannedKinds[plan.stageId]}，作用范围固定为当前阶段/章节。每个项目说明目的与引用，用户提供的预设或已纳入候选用 USER 来源，AI 新增用 AI 来源。不生成详情，不返回 ID 或审批状态。分支可为空以表示本章无必要关键分支。系统可列 enabled=false 的不建议项目。`, characterPrompt].filter(Boolean).join(" ") };
+  }
   const row = targetEntity!;
   const storyBiblePrompt = row.kind === "storyBible" ? "根据基础创作表单生成完整 Story Bible；明确整理世界事实、规则、冲突和故事起点，并确保每项基础表单意图都保留在对应的 source 字段中。" : "";
   const ownerOutline = outlineForEntity(blueprint, row);
@@ -441,13 +462,24 @@ export function completeGeneration(input: Blueprint, targetId: string, result: u
     blueprint.characters = blueprint.characters.filter((row) => !previousIds.has(row.id)); blueprint.endings = blueprint.endings.filter((row) => !previousIds.has(row.id)); blueprint.criticalBranches = blueprint.criticalBranches.filter((row) => !previousIds.has(row.id)); blueprint.gameSystems = blueprint.gameSystems.filter((row) => !previousIds.has(row.id));
     plan.items = generated.items.map((item) => ({ ...item, id: newId(item.kind), userModified: false })); plan.revision += 1; plan.status = "PENDING_REVIEW"; plan.userModified = false; plan.reviewReasons = [];
     if (plan.stageId === "characters") {
+      const candidateNames = new Set((blueprint.storyBible.content.sourceCharacterCandidates as string[]).map(characterIntentName).map(normalizeCharacterName));
+      for (const item of plan.items) {
+        if (candidateNames.has(normalizeCharacterName(item.name))) { item.source = "USER"; item.required = false; }
+      }
+      const seenPresets = new Set<string>();
       for (const requirement of blueprint.storyBible.content.presetCharacters as string[]) {
         const presetText = requirement.trim();
         if (!presetText) continue;
-        const name = presetText.split(/[:：]/, 1)[0].trim() || presetText;
-        const preset = plan.items.find((item) => item.name.trim() === name || item.name.trim() === presetText);
+        const name = characterIntentName(presetText);
+        const normalizedName = normalizeCharacterName(name);
+        if (seenPresets.has(normalizedName)) continue;
+        seenPresets.add(normalizedName);
+        const preset = plan.items.find((item) => matchesCharacterIntent(item.name, presetText));
         if (preset) { preset.source = "USER"; preset.enabled = true; preset.required = true; }
-        else plan.items.unshift({ id: newId("character"), name, kind: "character", source: "USER", purpose: `用户预设人物，需保留并完善设定。预设要求：${presetText}`, required: true, enabled: true, relatedIds: [], userModified: false });
+        else {
+          if (plan.items.length >= 100) throw new WorkflowError("AI 人物清单已达 100 项，无法再加入未生成的预设人物；请缩减清单后重试");
+          plan.items.unshift({ id: newId("character"), name, kind: "character", source: "USER", purpose: `用户预设人物，需保留并完善设定。预设要求：${presetText}`, required: true, enabled: true, relatedIds: [], userModified: false });
+        }
       }
     }
     if (plan.stageId === "endings") {
