@@ -11,7 +11,7 @@
 .workflow-save--saved { color: var(--success); }
 .workflow-save--failed, .workflow-save--conflict { color: var(--danger); }
 .workflow-save--dirty { color: var(--warning); }
-.workflow-stages { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; margin: 0 0 20px; }
+.workflow-stages { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 5px; margin: 0 0 20px; }
 .workflow-stage { position: relative; display: flex; min-width: 0; min-height: 78px; align-items: center; gap: 9px; padding: 11px; border: 1px solid var(--border-soft); border-radius: 9px; background: rgba(17, 26, 43, .65); color: var(--text-muted); cursor: pointer; text-align: left; transition: border-color 160ms ease, background 160ms ease; }
 .workflow-stage--active { border-color: rgba(114, 221, 201, .45); background: linear-gradient(125deg, rgba(114, 221, 201, .1), rgba(17, 26, 43, .9)); color: var(--accent); }
 .workflow-stage--confirmed { border-color: rgba(105, 211, 154, .23); }
@@ -219,7 +219,7 @@
 .workflow-act__caption strong { color:var(--text-primary); font-size:21px; font-weight:400; }
 .workflow-act>p { flex:1; margin:0; padding-left:24px; border-left:1px solid var(--border); color:var(--text-secondary); font:clamp(15px,1.4vw,20px)/1.7 var(--font-display); }
 .workflow-act__progress { color:var(--text-muted); font-size:12px; font-variant-numeric:tabular-nums; }
-.workflow-stages { position:relative; grid-template-columns:repeat(7,minmax(0,1fr)); gap:0; margin:0 0 14px; border-top:1px solid var(--border); border-bottom:1px solid var(--border); }
+.workflow-stages { position:relative; grid-template-columns:repeat(8,minmax(0,1fr)); gap:0; margin:0 0 14px; border-top:1px solid var(--border); border-bottom:1px solid var(--border); }
 .workflow-stage { min-height:60px; gap:10px; padding:10px 12px; border:0; border-right:1px solid var(--border); border-radius:0; background:transparent; color:var(--text-muted); transition:color 180ms,background 180ms; }
 .workflow-stage:last-child { border-right:0; }
 .workflow-stage::after { position:absolute; content:''; inset:auto 0 -1px; height:3px; transform:scaleX(0); transform-origin:left; background:var(--accent); transition:transform 300ms var(--wf-ease); }
@@ -475,7 +475,7 @@
   .workflow-inspector .workflow-inspector__section .workflow-actions button { width:auto; }
   .workflow-act { min-height:76px; }
   .workflow-act>p { padding-left:20px; font-size:15px; }
-  .workflow-stages { grid-template-columns:repeat(7,minmax(0,1fr)); margin-bottom:14px; }
+  .workflow-stages { grid-template-columns:repeat(8,minmax(0,1fr)); margin-bottom:14px; }
   .workflow-fields { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .workflow-field--wide { grid-column:1/-1; }
 }
@@ -610,3 +610,19 @@
   .workflow-rule-sync>.workflow-link { margin:12px 0 0; display:block; }
   .workflow-rule-evaluation>summary,.workflow-rule-summary>details>summary { font-size:13px; }
 }
+
+/* Items use the existing paper surface and form tokens. Nested sections collapse in the same document flow. */
+.workflow-item-catalog,.workflow-item-card,.workflow-item-section { min-width:0; }
+.workflow-item-card { margin-block:28px; padding-block:24px; border-block:1px solid var(--wf-paper-line); }
+.workflow-item-card__header { display:flex; justify-content:space-between; align-items:start; gap:16px; margin-bottom:24px; }
+.workflow-item-card__header>div { min-width:0; }
+.workflow-item-card__header h3 { margin:8px 0; color:var(--wf-ink); font-size:22px; overflow-wrap:anywhere; }
+.workflow-item-section { margin-top:28px; }
+.workflow-item-section>legend { max-width:100%; overflow-wrap:anywhere; }
+.workflow-item-section>.quiet-button { margin:12px 8px 0 0; }
+.workflow-item-catalog button { min-height:44px; touch-action:manipulation; }
+.workflow-item-catalog .danger-icon-button { min-width:44px; flex-shrink:0; }
+.workflow-item-bindings { margin-top:16px; padding:16px 0; border-top:1px solid var(--wf-paper-line); color:var(--wf-ink-secondary); font-size:13px; line-height:1.8; overflow-wrap:anywhere; }
+.workflow-item-bindings ul { padding-left:20px; }
+.workflow-item-card .workflow-entry-hint { overflow-wrap:anywhere; }
+@media (max-width:760px) { .workflow-item-card { margin-block:20px; padding-block:20px; } .workflow-item-section { padding:14px 10px; } .workflow-item-section .workflow-structured-row { padding:14px 10px; } }

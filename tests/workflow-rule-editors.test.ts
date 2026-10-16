@@ -23,18 +23,20 @@ function fixture() {
     flags: [{ key: "verified", label: "证据已核实", type: "boolean", initial: false }],
     events: [{ id: "entered", name: "进入档案室", initial: false }],
   };
-  blueprint.relationships.content.ruleCatalog = catalog;
+  blueprint.relationships.content.ruleCatalog = { playerAttributes: catalog.playerAttributes, relationshipMetrics: catalog.relationshipMetrics, flags: catalog.flags, events: catalog.events };
+  blueprint.itemCatalog = entity("itemCatalog", "items");
+  blueprint.itemCatalog.content.items = catalog.items.map((item) => ({ ...item, purpose: "通过档案室", keyItem: true, worldQuantity: 1, initialLocations: [], characterLinks: [], acquisitionPaths: [] }));
   return { blueprint, catalog, entity };
 }
 const neverWrite = () => assert.fail("rendering must not mutate authored content");
 
-test("rule catalog exposes optional typed definitions and stable item identifiers using labeled forms", () => {
+test("rule foundation exposes labeled definitions and sends item editing to the independent catalog", () => {
   const { blueprint, catalog } = fixture();
   const html = renderToStaticMarkup(createElement(RuleCatalogEditor, { value: catalog, blueprint, scope: "catalog", disabled: false, onChange: neverWrite }));
-  for (const text of ["玩家属性", "关系指标", "关键道具", "故事标记", "关键事件", "初始持有人", "稳定标识：pass", "各类目录都可留空"]) assert.ok(html.includes(text), text);
+  for (const text of ["玩家属性", "关系指标", "故事标记", "关键事件", "道具与获取路径", "本阶段仅定义", "各类目录都可留空"]) assert.ok(html.includes(text), text);
   assert.match(html, /<label[^>]*for=/);
   assert.match(html, /<option value="player" selected="">玩家<\/option>/);
-  assert.doesNotMatch(html, /直接编辑 JSON/);
+  assert.doesNotMatch(html, /直接编辑 JSON|添加关键道具|道具名称/);
 });
 
 test("combination rules resolve existing definitions and show only initial-state evaluation", () => {

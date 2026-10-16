@@ -5,6 +5,8 @@ import type { Blueprint, Content, EntityKind, FieldDefinition, WorkflowEntity } 
 import { endingOptions, fieldPresentation, friendlyFieldLabel } from "./workflowFields";
 import { InitialRuleSummary, NumberDraftContext, NumberValue, RuleCatalogEditor, RuleConditionEditor, RuleEffectsEditor } from "./RuleEditors";
 import type { RuleCatalog, RuleCondition, RuleEffect } from "../../shared/workflowRules";
+import { ItemCatalogEditor } from "./ItemCatalogEditor";
+import type { ItemDefinition } from "../../shared/workflowItems";
 import { useScriptDraftKey } from "./scriptDraftScope";
 
 type Json = Content[string];
@@ -45,18 +47,33 @@ function effectsForm(value: unknown): boolean {
   });
 }
 function catalogForm(value: unknown): boolean {
-  if (!recordValue(value) || !["playerAttributes", "relationshipMetrics", "items", "flags", "events"].every((key) => Array.isArray(value[key]) && value[key].every(recordValue))) return false;
+  if (!recordValue(value) || !["playerAttributes", "relationshipMetrics", "flags", "events"].every((key) => Array.isArray(value[key]) && value[key].every(recordValue))) return false;
   const metric = (row: JsonRow) => typeof row.key === "string" && typeof row.label === "string" && typeof row.min === "number" && typeof row.max === "number" && typeof row.initial === "number";
   return (value.playerAttributes as JsonRow[]).every(metric)
     && (value.relationshipMetrics as JsonRow[]).every((row) => metric(row) && typeof row.fromId === "string" && typeof row.toId === "string")
-    && (value.items as JsonRow[]).every((row) => typeof row.id === "string" && typeof row.name === "string" && typeof row.description === "string" && ["unique", "consumable", "stackable"].every((key) => typeof row[key] === "boolean") && Array.isArray(row.initialOwners) && row.initialOwners.every((owner) => recordValue(owner) && typeof owner.ownerId === "string" && typeof owner.quantity === "number"))
     && (value.flags as JsonRow[]).every((row) => typeof row.key === "string" && typeof row.label === "string" && ["string", "boolean", "number"].includes(String(row.type)) && ["string", "boolean", "number"].includes(typeof row.initial))
     && (value.events as JsonRow[]).every((row) => typeof row.id === "string" && typeof row.name === "string" && typeof row.initial === "boolean");
+}
+function itemsForm(value: unknown): boolean {
+  return Array.isArray(value) && value.every((item) => recordValue(item)
+    && ["id", "name", "description", "purpose"].every((key) => typeof item[key] === "string")
+    && ["unique", "consumable", "stackable", "keyItem"].every((key) => typeof item[key] === "boolean")
+    && (item.worldQuantity === null || typeof item.worldQuantity === "number")
+    && Array.isArray(item.initialOwners) && item.initialOwners.every((row) => recordValue(row) && typeof row.ownerId === "string" && typeof row.quantity === "number")
+    && Array.isArray(item.initialLocations) && item.initialLocations.every((row) => recordValue(row) && typeof row.location === "string" && typeof row.quantity === "number")
+    && Array.isArray(item.characterLinks) && item.characterLinks.every((row) => recordValue(row) && ["characterId", "role", "notes"].every((key) => typeof row[key] === "string"))
+    && Array.isArray(item.acquisitionPaths) && item.acquisitionPaths.every((path) => recordValue(path)
+      && ["id", "name", "kind", "recipientId", "notes"].every((key) => typeof path[key] === "string")
+      && typeof path.quantity === "number" && typeof path.once === "boolean" && typeof path.missable === "boolean"
+      && recordValue(path.source) && typeof path.source.kind === "string"
+      && (path.source.kind === "character" ? typeof path.source.characterId === "string" : path.source.kind === "location" ? typeof path.source.location === "string" : ["world", "craft"].includes(path.source.kind) && typeof path.source.description === "string")
+      && Array.isArray(path.eventIds) && path.eventIds.every((id) => typeof id === "string") && conditionForm(path.condition)));
 }
 function canRenderStructured(field: FieldDefinition, value: unknown): boolean {
   if (["triggerRule", "eligibilityRule"].includes(field.key)) return conditionForm(value);
   if (field.key === "stateEffects") return effectsForm(value);
   if (field.key === "ruleCatalog") return catalogForm(value);
+  if (field.key === "items") return itemsForm(value);
   if (["dynamicAttributes", "relationships", "characterRelationships", "characters", "choices"].includes(field.key)) {
     if (!Array.isArray(value) || !value.every(recordValue)) return false;
     const listKeys = field.key === "characters" ? ["knownInformation", "forbiddenInformation", "attributeChanges"] : field.key === "choices" ? ["unlockConditions", "effects", "relationshipEffects", "futureChapterEffects", "opensRoutes", "closesRoutes", "endingIds"] : [];
@@ -135,6 +152,10 @@ export function FormField({ field, kind, value, disabled, candidates, scope, onC
 function Picker({ label, value, candidates, disabled, onChange }: { label: string; value: string; candidates: Array<{ id: string; name: string }>; disabled: boolean; onChange: (value: string) => void }) { return <label className="workflow-field"><span>{label}</span><select className="workflow-select" value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)}><option value="">请选择{label}</option>{candidates.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label>; }
 function SmallText({ label, value, disabled, onChange, long = false, example }: { label: string; value: unknown; disabled: boolean; onChange: (value: string) => void; long?: boolean; example?: string }) { return <label className={`workflow-field ${long ? "workflow-field--wide" : ""}`}><span>{label}</span>{long ? <textarea className="workflow-textarea" rows={3} value={String(value ?? "")} disabled={disabled} placeholder={example} onChange={(event) => onChange(event.target.value)} /> : <input className="workflow-input" value={String(value ?? "")} disabled={disabled} placeholder={example} onChange={(event) => onChange(event.target.value)} />}</label>; }
 interface StructuredProps { field: FieldDefinition; entity: WorkflowEntity; blueprint: Blueprint; candidates: WorkflowEntity[]; value: unknown; disabled: boolean; onChange: (value: Json) => void; onError: (key: string, message: string | null) => void }
+export function structuredFieldError(field: FieldDefinition, issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey>; message: string }>): string {
+  if (field.key === "items") return "道具配置尚未完成，请检查获取条件、来源与数量";
+  return issues.filter((issue) => issue.path[0] === field.key).map((issue) => `${issue.path.slice(1).map(String).join(".") || field.label}：${issue.message}`).join("；") || "请完成当前条目的必需信息";
+}
 export function StructuredField(props: StructuredProps) {
   const { field, entity, blueprint, candidates, value, disabled, onChange, onError } = props;
   const journal = useScriptDraftKey(`chronicle.workflow.field.${entity.id}.${field.key}`);
@@ -157,7 +178,7 @@ export function StructuredField(props: StructuredProps) {
     setRaw(rawValue);
     const result = contentSchemas[entity.kind].safeParse({ ...entity.content, [field.key]: next });
     if (result.success) { localInvalid.current = false; setError(null); onError(journal, null); localWrite(journal, null); onChange(next); }
-    else { const message = result.error.issues.filter((issue) => issue.path[0] === field.key).map((issue) => `${issue.path.slice(1).join(".") || field.label}：${issue.message}`).join("；") || "请完成当前条目的必需信息"; localInvalid.current = true; setError(message); onError(journal, message); localWrite(journal, rawValue); }
+    else { const message = structuredFieldError(field, result.error.issues); localInvalid.current = true; setError(message); onError(journal, message); localWrite(journal, rawValue); }
     return result.success;
   }
   function validateRaw(next: string) {
@@ -169,8 +190,8 @@ export function StructuredField(props: StructuredProps) {
   function changeRow(index: number, update: JsonRow) { validate(rows.map((row, ordinal) => ordinal === index ? { ...row, ...update } : row)); }
   function addRow(row: JsonRow) { rowKeys.current.push(newKey()); validate([...rows, row]); }
   function removeRow(index: number) { rowKeys.current.splice(index, 1); validate(rows.filter((_, ordinal) => ordinal !== index)); }
-  const ruleField = ["ruleCatalog", "triggerRule", "eligibilityRule", "stateEffects"].includes(field.key);
-  const derivedField = entity.kind === "initialWorldState" && ["characterAttributes", "playerAttributes", "flags"].includes(field.key);
+  const ruleField = ["items", "ruleCatalog", "triggerRule", "eligibilityRule", "stateEffects"].includes(field.key);
+  const derivedField = entity.kind === "initialWorldState" && ["characterAttributes", "playerAttributes", "flags", "itemInventory"].includes(field.key);
   const characterRows = candidates.filter((row) => row.kind === "character");
   const endingRows = candidates.filter((row) => row.kind === "ending");
   const chapterRows = candidates.filter((row) => row.kind === "chapter");
@@ -178,6 +199,7 @@ export function StructuredField(props: StructuredProps) {
   const attributesOf = (id: string) => (blueprint.characters.find((row) => row.id === id)?.content.dynamicAttributes ?? []) as Array<{ key: string; label: string; initial: number }>;
   return <NumberDraftContext.Provider value={{ scope: `${entity.id}.${field.key}`, onError }}><div className="workflow-field workflow-field--wide workflow-structured" ref={root}><span>{field.label}{field.required ? " *" : ""}</span><small>{presentation.help} 例如：{presentation.example}</small>
     {derivedField && <InitialRuleSummary fieldKey={field.key} value={value} blueprint={blueprint} />}
+    {entity.kind === "itemCatalog" && field.key === "items" && <ItemCatalogEditor value={draft as unknown as ItemDefinition[]} blueprint={blueprint} disabled={disabled} scope={`${entity.id}.${field.key}`} onChange={(next) => validate(next as unknown as Json)} />}
     {field.key === "ruleCatalog" && <RuleCatalogEditor value={draft as unknown as RuleCatalog} blueprint={blueprint} disabled={disabled} scope={`${entity.id}.${field.key}`} onChange={(next) => validate(next as unknown as Json)} />}
     {["triggerRule", "eligibilityRule"].includes(field.key) && (field.key === "triggerRule" && entity.content.triggerMode === "ALWAYS" ? <p className="workflow-entry-hint">必定触发时不附加状态门槛。已有结构化条件会保留，改为条件触发后可继续编辑。</p> : <RuleConditionEditor label="可计算条件" value={draft as unknown as RuleCondition | null} blueprint={blueprint} disabled={disabled} scope={`${entity.id}.${field.key}`} onChange={(next) => validate(next as unknown as Json)} />)}
     {field.key === "stateEffects" && <RuleEffectsEditor value={(Array.isArray(draft) ? draft : []) as unknown as RuleEffect[]} blueprint={blueprint} disabled={disabled} scope={`${entity.id}.${field.key}`} onChange={(next) => validate(next as unknown as Json)} />}

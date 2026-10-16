@@ -5,7 +5,7 @@ import { workflowController as controller } from "./workflowWorkspace";
 import { reducedMotion, useTheatreReveals } from "./theatreMotion";
 
 function prose(value: unknown): string { return typeof value === "string" ? value.trim() : ""; }
-const stageNotes = ["一个世界的第一条规则", "每个人，都有所求", "先看见故事的归处", "为命运铺设来路", "让选择留下痕迹", "让世界拥有自己的秩序", "把最后的决定交给作者"];
+const stageNotes = ["一个世界的第一条规则", "每个人，都有所求", "每一件关键之物，都有来路", "先看见故事的归处", "为命运铺设来路", "让选择留下痕迹", "让世界拥有自己的秩序", "把最后的决定交给作者"];
 
 export function NarrativeOverview({ active, onContinue }: { active: boolean; onContinue: () => void }) {
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
@@ -66,7 +66,7 @@ export function NarrativeOverview({ active, onContinue }: { active: boolean; onC
         <h1 id="story-opening-title" className={`theatre-story-title story-opening__title ${title.length > 24 ? "story-opening__title--long" : ""}`}>{title}</h1>
         <p className="story-opening__premise">{premise}</p>
         <button type="button" className="primary-button story-opening__action" onClick={onContinue}>{hasStory ? "继续编织这个世界" : "写下第一个念头"}<ArrowUpRight size={20} aria-hidden="true" /></button>
-        <p className="story-opening__position">{state.saveState === "loading" ? "正在打开你的本地工作副本…" : `${current.name} · ${confirmed} / 7 阶段已确认`}</p>
+        <p className="story-opening__position">{state.saveState === "loading" ? "正在打开你的本地工作副本…" : `${current.name} · ${confirmed} / ${stages.length} 阶段已确认`}</p>
       </div>
       <div className={`story-folio ${selected.text.length > 150 ? "story-folio--long" : ""}`} onPointerMove={movePaper} onPointerLeave={resetPaper} data-reveal="page">
         <div className="story-folio__back" aria-hidden="true"><span>{hasStory ? "未完\n待续" : "世界\n待启"}</span></div>
@@ -85,7 +85,7 @@ export function NarrativeOverview({ active, onContinue }: { active: boolean; onC
     {state.error && <div className="overview-recovery" role="alert"><span>{state.error}</span><button type="button" className="quiet-button" onClick={() => void controller.initialize().then(() => controller.poll())}><RefreshCw size={15} aria-hidden="true" />重新读取</button><button type="button" className="quiet-button" onClick={onContinue}>进入工作台处理</button></div>}
 
     <section className="story-process" id="story-process" aria-labelledby="story-process-title">
-      <div className="story-process__intro" data-reveal><span className="story-process__label">创作的七幕</span><h2 id="story-process-title">先看见命运，<br />再为它铺路。</h2><p>从世界规则到人物，从结局反推来路。<br />每一份设定，都由你作出最后的决定。</p></div>
+      <div className="story-process__intro" data-reveal><span className="story-process__label">创作的{stages.length === 8 ? "八" : stages.length}幕</span><h2 id="story-process-title">先看见命运，<br />再为它铺路。</h2><p>从世界规则到人物，从结局反推来路。<br />每一份设定，都由你作出最后的决定。</p></div>
       <ol className="story-process__acts">{stages.map((stage, index) => <li key={stage.id} className={`${current.id === stage.id ? "is-current" : ""} ${blueprint?.workflowState.stageConfirmations[stage.id] ? "is-confirmed" : ""}`} data-reveal data-delay={Math.min(index * 35, 180)}><span className="story-process__mark" aria-hidden="true">{blueprint?.workflowState.stageConfirmations[stage.id] ? <Check size={15} /> : index + 1}</span><div><h3>{stage.name}</h3><p>{stageNotes[index]}</p></div><span className="story-process__state">{blueprint?.workflowState.stageConfirmations[stage.id] ? "已确认" : current.id === stage.id ? "正在这里" : "待展开"}</span></li>)}</ol>
     </section>
 

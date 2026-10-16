@@ -4,6 +4,7 @@ import type { Blueprint, StageId, WorkflowEntity } from "../../shared/workflow";
 export const stageScenes: Record<StageId, { act: string; title: string; invitation: string }> = {
   story: { act: "THE OPENING", title: "世界开幕", invitation: "从一个念头，展开整个世界。" },
   characters: { act: "THE ENSEMBLE", title: "人物登场", invitation: "每个人，都有非抵达不可的地方。" },
+  items: { act: "THE ARTIFACTS", title: "物有所来", invitation: "每一件关键之物，都有它的来路。" },
   endings: { act: "THE DESTINATIONS", title: "命运先行", invitation: "先看见终点，再安排通往它的路。" },
   chapters: { act: "THE UNFOLDING", title: "卷章展开", invitation: "让冲突拥有节拍，让时间留下痕迹。" },
   branches: { act: "THE CONSEQUENCES", title: "因果展开", invitation: "一个选择，让故事走向另一种可能。" },
@@ -26,6 +27,7 @@ export function WorkflowScene({ blueprint, entity, stageId }: { blueprint: Bluep
   if (entity.kind === "gameSystem") facts = [["存在理由", prose(content.reason)], ["玩法价值", prose(content.gameplayValue)]];
   if (entity.kind === "initialWorldState") facts = [["初始时间", prose(content.initialTime)], ["故事发生于", prose(content.initialLocation)]];
   if (entity.kind === "storyBible") facts = [["核心设定", prose(content.premise)], ["主要矛盾", prose(content.mainConflict)]];
+  if (entity.kind === "itemCatalog") facts = [["道具与来路", prose(content.summary)]];
   if (entity.kind === "relationships") facts = [["人物之间", prose(content.summary)]];
   const visibleFacts = facts.filter(([, value]) => value);
   const choices = entity.kind === "criticalBranch" && Array.isArray(content.choices) ? content.choices : [];
