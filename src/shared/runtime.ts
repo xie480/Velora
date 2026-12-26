@@ -16,12 +16,13 @@ export interface Option {
   visible?: RuleCondition | null;
   enabled?: RuleCondition | null;
   effects?: RuleEffect[];
-  endings?: string[];
 }
 export interface Scene {
   id: string;
   title: string;
   day: number;
+  time?: string;
+  priority?: number;
   location: string;
   body: string;
   choices: Option[];
@@ -37,6 +38,7 @@ export interface Scene {
 }
 export interface Game {
   title: string;
+  places?: string[];
   scenes: Scene[];
   catalog: RuleCatalog;
   cast: Pick<WorkflowEntity, "id" | "name" | "content">[];
@@ -48,7 +50,6 @@ export interface Progress {
   path: number[];
   visits: string[];
   used: string[];
-  endings: string[] | null;
 }
 
 /** 按节点 ID 查找场景，引用失效时拒绝继续。 */
@@ -76,25 +77,33 @@ export function start(game: Game): Progress {
     path: [],
     visits: [scene],
     used: [],
-    endings: null,
   };
 }
 
 /** 结合可见条件、解锁条件和已选路线计算选项，保留原始索引用于回放。 */
 export function options(game: Game, state: Progress) {
-  return sceneAt(game, state.scene).choices.map((choice, index) => {
+  const choices = sceneAt(game, state.scene).choices;
+  const result = choices.map((choice, index) => {
     const target = sceneAt(game, choice.target);
-    const eligible =
-      !target.ending ||
-      ((!state.endings || state.endings.includes(target.id)) &&
-        passes(target.gate, state.rules));
+    const eligible = !target.ending || passes(target.gate, state.rules);
     return {
+      priority: target.priority,
       index,
       label: choice.label,
       visible: passes(choice.visible, state.rules),
       enabled: eligible && passes(choice.enabled, state.rules),
     };
   });
+  // 定稿结局由最高优先级仲裁，同级保留给玩家选择。独立场景选项不参与仲裁。
+  const top = Math.max(
+    ...result
+      .filter((c) => c.visible && c.enabled && c.priority !== undefined)
+      .map((c) => c.priority!),
+  );
+  return result.map((c) => ({
+    ...c,
+    enabled: c.enabled && (c.priority === undefined || c.priority === top),
+  }));
 }
 
 /** 原子执行玩家选择并跳过未触发的分支，任何失败保留原进度。 */
@@ -130,18 +139,13 @@ export function advance(game: Game, state: Progress, index: number): Progress {
     next = sceneAt(game, next.skip);
   }
   if (seen.has(next.id)) throw Error("路线成环");
-  const endings = choice.endings?.length
-    ? choice.endings.filter(
-        (id) => !state.endings || state.endings.includes(id),
-      )
-    : state.endings;
+
   return {
     rules: result.state,
     scene: next.id,
     visits: [...state.visits, next.id],
     path: [...state.path, index],
     used,
-    endings,
   };
 }
 
@@ -161,9 +165,25 @@ export function audit(game: Game) {
   const routes = new Map<string, number[]>();
   const seen = new Set<string>();
   const pending = [start(game)];
+  for (const item of game.catalog.items) {
+    if (!item.keyItem) continue;
+    const owned = Object.values(game.initial.inventory).some(
+      (row) => row[item.id] > 0,
+    );
+    const granted = game.scenes.some((s) =>
+      s.choices.some((c) =>
+        c.effects?.some((e) => e.kind === "grantItem" && e.itemId === item.id),
+      ),
+    );
+    if (!owned && !granted) issues.add("关键道具无来源：" + item.name);
+  }
   const ids = new Set(game.scenes.map((s) => s.id));
   if (ids.size !== game.scenes.length) issues.add("节点 ID 重复");
   for (const s of game.scenes) {
+    if (s.known?.some((fact) => s.forbidden?.includes(fact)))
+      issues.add(s.title + "：人物已知信息冲突");
+    if (game.places?.length && !game.places.includes(s.location))
+      issues.add(s.title + "：地点未声明");
     if (s.speaker && !game.cast.some((c) => c.id === s.speaker))
       issues.add(s.title + "：未知角色");
     for (const rule of [
@@ -183,12 +203,7 @@ export function audit(game: Game) {
   }
   while (pending.length) {
     const state = pending.pop()!;
-    const key = JSON.stringify([
-      state.scene,
-      state.rules,
-      state.used,
-      state.endings,
-    ]);
+    const key = JSON.stringify([state.scene, state.rules, state.used]);
     if (seen.has(key)) continue;
     if (seen.size >= stateLimit) {
       issues.add("超过状态检查上限，未完成验证");

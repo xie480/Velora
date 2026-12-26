@@ -174,4 +174,11 @@ export const databaseMigrations = [
       );
     `,
   },
+  {
+    id: "runtime_scene_spec_v1",
+    sql: `CREATE TABLE IF NOT EXISTS runtime_scene_spec (
+      source TEXT NOT NULL, path TEXT NOT NULL, json TEXT NOT NULL,
+      PRIMARY KEY (source, path)
+    );`,
+  },
 ] as const;

@@ -14,7 +14,16 @@ import {
 import type { VersionSummary } from "../../shared/workflow";
 import "./play.css";
 
-type TextDraft = { body: string; line: string };
+const labels = {
+  objective: "场景目标",
+  time: "时间",
+  location: "地点",
+  message: "私信",
+  post: "论坛动态",
+  belief: "人物推测",
+};
+type Spec = Record<keyof typeof labels, string>;
+type TextDraft = { body: string; line: string; spec?: Spec };
 type Book = {
   game: Game;
   slots: Record<string, number[]>;
@@ -166,7 +175,23 @@ function Session({ source, book }: { source: string; book: Book }) {
   const key = JSON.stringify(state.path);
   const text = texts[key] ?? { body: scene.body, line: scene.line ?? "" };
   const actor = game.cast.find((c) => c.id === scene.speaker);
-  const history = state.visits.map((id) => sceneAt(game, id));
+  const spec = text.spec ?? {
+    objective: "",
+    time: scene.time ?? "",
+    location: scene.location,
+    message: scene.message ?? "",
+    post: scene.post ?? "",
+    belief: "",
+  };
+  const history = state.visits.map((id, index) => {
+    const entry = sceneAt(game, id);
+    const saved = texts[JSON.stringify(state.path.slice(0, index))]?.spec;
+    return {
+      ...entry,
+      message: saved?.message ?? entry.message,
+      post: saved?.post ?? entry.post,
+    };
+  });
   let choices: ReturnType<typeof options> = [];
   let blocked = "";
   try {
@@ -186,7 +211,7 @@ function Session({ source, book }: { source: string; book: Book }) {
     }
   }
   /** 保存选择路径或生成待审稿，模型返回内容不自动写入。 */
-  async function submit(action: "save" | "edit" | "write") {
+  async function submit(action: "save" | "edit" | "write" | "plan") {
     setBusy(true);
     setNotice("");
     try {
@@ -200,7 +225,7 @@ function Session({ source, book }: { source: string; book: Book }) {
         setSlots({ ...slots, [slot]: state.path });
         setNotice("已保存到栏位 " + slot);
       }
-      if (action === "write") {
+      if (action === "write" || action === "plan") {
         setDraft(result);
         setNotice("已生成候选稿，请检查后保存。");
       }
@@ -223,7 +248,7 @@ function Session({ source, book }: { source: string; book: Book }) {
             {source === demo
               ? "第 " + scene.day + " 日"
               : "第 " + scene.day + " 章"}
-            　/　{scene.location}　{scene.ending}
+            　/　{spec.time}　{spec.location}　{scene.ending}
           </small>
           <h2>{scene.title}</h2>
           <p>{text.body}</p>
@@ -262,7 +287,10 @@ function Session({ source, book }: { source: string; book: Book }) {
             >
               重新开始
             </button>
-            <button disabled={busy || !!draft} onClick={() => setDraft(text)}>
+            <button
+              disabled={busy || !!draft}
+              onClick={() => setDraft({ ...text, spec })}
+            >
               编辑场景
             </button>
           </div>
@@ -283,6 +311,31 @@ function Session({ source, book }: { source: string; book: Book }) {
                   onChange={(e) => setDraft({ ...draft, line: e.target.value })}
                 />
               )}
+              <details open>
+                <summary>场景规划与通讯</summary>
+                {(Object.keys(labels) as (keyof Spec)[]).map((field) =>
+                  !actor &&
+                  (field === "message" || field === "belief") ? null : (
+                    <label key={field}>
+                      {labels[field]}
+                      <textarea
+                        rows={1}
+                        value={(draft.spec ?? spec)[field]}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            spec: {
+                              ...(draft.spec ?? spec),
+                              [field]: e.target.value,
+                            },
+                          })
+                        }
+                      />
+                    </label>
+                  ),
+                )}
+                <button onClick={() => submit("plan")}>AI 规划场景</button>
+              </details>
               <button onClick={() => submit("write")}>AI 撰写候选稿</button>
               <button onClick={() => submit("edit")}>保存正文</button>
               <button onClick={() => setDraft(undefined)}>取消</button>
@@ -292,18 +345,23 @@ function Session({ source, book }: { source: string; book: Book }) {
         </article>
         <aside>
           <h3>故事状态</h3>
+          <div role="status">
+            {spec.message && "收到私信 · " + actor?.name}{" "}
+            {spec.post && "论坛有新动态"}
+          </div>
           {Object.entries(state.rules.attributes).map(([id, values]) =>
             Object.entries(values).map(([k, v]) => (
               <p key={id + k}>
                 {game.cast.find((c) => c.id === id)?.name}{" "}
                 {game.catalog.playerAttributes.find((a) => a.key === k)
                   ?.label ?? k}
-                　{v}
+                {" · "}
+                {v}
               </p>
             )),
           )}
           <p>
-            背包　
+            背包 ·
             {game.catalog.items
               .filter((i) => state.rules.inventory.player?.[i.id] > 0)
               .map((i) => i.name + " × " + state.rules.inventory.player[i.id])
@@ -334,26 +392,37 @@ function Session({ source, book }: { source: string; book: Book }) {
           </div>
           <details open>
             <summary>
-              私信与论坛 · {history.filter((s) => s.message).length}
+              私信与论坛 · {history.filter((s) => s.message || s.post).length}
             </summary>
             {history
               .slice()
               .reverse()
               .map(
                 (s) =>
-                  s.message && (
+                  (s.message || s.post) && (
                     <div key={s.id}>
                       <b>{game.cast.find((c) => c.id === s.speaker)?.name}</b>
                       <p>{s.message}</p>
-                      <p>论坛　{s.post}</p>
+                      {s.post && <p>论坛　{s.post}</p>}
                     </div>
                   ),
               )}
-            {!history.some((s) => s.message) && <p>暂无消息</p>}
+            {!history.some((s) => s.message || s.post) && <p>暂无消息</p>}
           </details>
           <details>
             <summary>状态检查</summary>
-            <pre>{JSON.stringify(state.rules, null, 2)}</pre>
+            <pre>
+              {JSON.stringify(
+                {
+                  ...state.rules,
+                  已知: scene.known,
+                  推测: spec.belief,
+                  目标: spec.objective,
+                },
+                null,
+                2,
+              )}
+            </pre>
           </details>
         </aside>
       </div>

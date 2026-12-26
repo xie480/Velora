@@ -50,6 +50,7 @@ export function compileGame(b: Blueprint): Game {
       cast.some((c) => c.id === person.characterId),
     );
     const voice = {
+      time: String(chapter.content.startTime),
       speaker: actor?.characterId,
       known: actor?.knownInformation,
       forbidden: actor?.forbiddenInformation,
@@ -92,7 +93,7 @@ export function compileGame(b: Blueprint): Game {
             visible: c.hidden ? c.visibilityRule : null,
             enabled: c.unlockRule,
             effects: c.stateEffects,
-            endings: c.endingIds,
+            // 关联结局供作者追踪，只有 eligibilityRule 决定资格。
           })),
       });
     });
@@ -114,10 +115,12 @@ export function compileGame(b: Blueprint): Game {
       title: e.name,
       body: String(e.content.outcome),
       ending: String(e.content.endingType),
+      priority: Number(e.content.priority),
       gate: conditionSchema.nullable().parse(e.content.eligibilityRule),
       choices: [],
     });
   return {
+    places: b.storyBible.content.locations as string[],
     title: b.storyInput.name,
     cast,
     scenes,
