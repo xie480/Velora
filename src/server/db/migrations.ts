@@ -164,11 +164,11 @@ export const databaseMigrations = [
   {
     id: "runtime_save_text_v1",
     sql: `
-      CREATE TABLE runtime_save (
+      CREATE TABLE IF NOT EXISTS runtime_save (
         source TEXT NOT NULL, slot INTEGER NOT NULL, path TEXT NOT NULL,
         PRIMARY KEY (source, slot)
       );
-      CREATE TABLE runtime_text (
+      CREATE TABLE IF NOT EXISTS runtime_text (
         source TEXT NOT NULL, path TEXT NOT NULL, body TEXT NOT NULL, line TEXT NOT NULL,
         PRIMARY KEY (source, path)
       );
