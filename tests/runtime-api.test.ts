@@ -67,3 +67,59 @@ test("场景规划与角色知识边界", async () => {
   game.scenes[0].forbidden = ["听左边"];
   assert.match(checkText(game, replay(game, []), draft)!, /未获知/);
 });
+test("本机兼容服务生成规划和对白，候选稿不改写已保存内容", async (context) => {
+  const { createServer } = await import("node:http");
+  const { sqlite } = await import("../src/server/db/index.js");
+  const prompts: string[] = [];
+  const server = createServer(async (req, res) => {
+    let data = "";
+    for await (const chunk of req) data += chunk;
+    const prompt = JSON.parse(data).messages[0].content;
+    prompts.push(prompt);
+    const result = prompt.includes("生成场景规划")
+      ? {
+          objective: "调查信封",
+          time: "午夜",
+          location: "广播室",
+          message: "请回电",
+          post: "渡船停航",
+          belief: "也许是船员",
+        }
+      : { body: "主控台亮了起来。", line: "零点。开机。" };
+    res.setHeader("Content-Type", "application/json");
+    res.end(
+      JSON.stringify({
+        choices: [
+          {
+            finish_reason: "stop",
+            message: { content: JSON.stringify(result) },
+          },
+        ],
+      }),
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  context.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  sqlite
+    .prepare(
+      "INSERT INTO provider_profiles(id,name,provider_type,base_url,model_small,model_medium,model_large,temperature,is_active,created_at,updated_at) VALUES ('local','test','openai_compatible',?,'mock','mock','mock',0.7,1,1,1)",
+    )
+    .run("http://127.0.0.1:" + address.port + "/v1");
+  const draft = { body: "原稿", line: "" };
+  const plan = await send({ action: "plan", path: [1], draft });
+  assert.equal(plan.status, 200);
+  const proposed = await plan.json();
+  assert.equal(proposed.spec.objective, "调查信封");
+  const response = await send({ action: "write", path: [1], draft: proposed });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).line, "零点。开机。");
+  assert.match(prompts[1], /调查信封/);
+  assert.match(prompts[1], /剪辑师/);
+  const book = await (await runtimeRoutes.request(url)).json();
+  assert.equal(book.texts["[1]"], undefined);
+});
