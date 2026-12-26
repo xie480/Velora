@@ -115,6 +115,8 @@ export function advance(game: Game, state: Progress, index: number): Progress {
   const used = [...state.used];
   for (const effect of effects) {
     if (!("acquisitionPathId" in effect) || !effect.acquisitionPathId) continue;
+    // 交易成本可引用产出物的路径，只在获得或转交时结算一次路径门槛。
+    if (effect.kind === "consumeItem") continue;
     const path = game.catalog.items
       .find((i) => i.id === effect.itemId)
       ?.acquisitionPaths?.find((p) => p.id === effect.acquisitionPathId);

@@ -13,6 +13,7 @@ import {
 import { harbor } from "../../shared/harbor.js";
 import { compileGame } from "../../shared/compileGame.js";
 import {
+  options,
   replay,
   sceneAt,
   type Game,
@@ -87,7 +88,9 @@ export function writerContext(
     location: scene.location,
     outline: scene.body,
     time: scene.time,
-    choices: scene.choices.map((c) => c.label),
+    choices: options(game, state)
+      .filter((c) => c.visible && c.enabled)
+      .map((c) => c.label),
     places: game.places,
     character: actor?.name,
     voice: actor?.content.speechStyle,

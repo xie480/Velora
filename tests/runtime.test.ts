@@ -32,3 +32,54 @@ test("拒绝成环、非法索引与未知标记", () => {
   assert.throws(() => advance(game, start(game), -1));
   assert.match(audit(game).issues.join(), /missing/);
 });
+test("同一路径的交易成本与产出只结算一次，禁止重复领取", () => {
+  const game = harbor();
+  const tape = game.catalog.items[0];
+  tape.acquisitionPaths = [
+    {
+      id: "buy",
+      name: "购买母带",
+      kind: "purchase",
+      source: { kind: "world", description: "商店" },
+      recipientId: "player",
+      quantity: 1,
+      once: true,
+      missable: false,
+      eventIds: [],
+      notes: "",
+      condition: { kind: "always" },
+    },
+  ];
+  game.catalog.items.push({
+    id: "coin",
+    name: "硬币",
+    description: "支付",
+    unique: false,
+    stackable: true,
+    consumable: true,
+    initialOwners: [{ ownerId: "player", quantity: 2 }],
+  });
+  game.initial.inventory.player.coin = 2;
+  const choice = game.scenes[0].choices[0];
+  choice.effects = [
+    {
+      kind: "consumeItem",
+      ownerId: "player",
+      itemId: "coin",
+      quantity: 1,
+      acquisitionPathId: "buy",
+    },
+    {
+      kind: "grantItem",
+      ownerId: "player",
+      itemId: "tape",
+      quantity: 1,
+      acquisitionPathId: "buy",
+    },
+  ];
+  const paid = advance(game, start(game), 0);
+  assert.deepEqual(paid.rules.inventory.player, { coin: 1, tape: 1 });
+  assert.deepEqual(paid.used, ["tape:buy"]);
+  game.scenes[1].choices[0].effects = choice.effects;
+  assert.throws(() => advance(game, paid, 0), /未满足获取路径/);
+});
