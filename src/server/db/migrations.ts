@@ -161,4 +161,17 @@ export const databaseMigrations = [
         WHERE EXISTS (SELECT 1 FROM workflow_scripts WHERE id = 'script-legacy');
     `,
   },
+  {
+    id: "runtime_save_text_v1",
+    sql: `
+      CREATE TABLE runtime_save (
+        source TEXT NOT NULL, slot INTEGER NOT NULL, path TEXT NOT NULL,
+        PRIMARY KEY (source, slot)
+      );
+      CREATE TABLE runtime_text (
+        source TEXT NOT NULL, path TEXT NOT NULL, body TEXT NOT NULL, line TEXT NOT NULL,
+        PRIMARY KEY (source, path)
+      );
+    `,
+  },
 ] as const;

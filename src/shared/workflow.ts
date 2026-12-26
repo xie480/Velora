@@ -74,7 +74,7 @@ const branchTriggerModeSchema = z.enum(["", "ALWAYS", "CONDITIONAL"]);
 export const branchPlanSchema = z.object({ triggerMode: branchTriggerModeSchema, triggerTiming: prose, triggerConditions: textList, triggerRule: conditionSchema.nullable().optional(), options: z.array(z.object({ id: idSchema, label: shortText, description: z.string().max(5000).default("") }).strict()).max(100) }).strict();
 export type BranchPlan = z.infer<typeof branchPlanSchema>;
 export function emptyBranchPlan(): BranchPlan { return { triggerMode: "", triggerTiming: "", triggerConditions: [], options: [] }; }
-const choiceSchema = z.object({ id: idSchema, label: shortText, description: z.string().max(5000).default(""), hidden: z.boolean(), unlockConditions: textList, effects: textList, relationshipEffects: textList, futureChapterEffects: textList, opensRoutes: textList, closesRoutes: textList, endingIds: idList, visibilityRule: conditionSchema.nullable().default(null), unlockRule: conditionSchema.nullable().default(null), stateEffects: effectsSchema.default([]) }).strict();
+export const choiceSchema = z.object({ id: idSchema, label: shortText, description: z.string().max(5000).default(""), hidden: z.boolean(), unlockConditions: textList, effects: textList, relationshipEffects: textList, futureChapterEffects: textList, opensRoutes: textList, closesRoutes: textList, endingIds: idList, visibilityRule: conditionSchema.nullable().default(null), unlockRule: conditionSchema.nullable().default(null), stateEffects: effectsSchema.default([]) }).strict();
 const nestedNumbers = z.record(idSchema, z.record(idSchema, z.number()));
 const overrides: Partial<Record<EntityKind, Record<string, z.ZodType>>> = {
   character: { dynamicAttributes: z.array(attributeSchema).max(100).default([]) },

@@ -1,0 +1,127 @@
+import {
+  choiceSchema,
+  type Blueprint,
+  type WorkflowEntity,
+} from "./workflow.js";
+import {
+  buildInitialRuleState,
+  getRuleCatalog,
+  conditionSchema,
+  effectsSchema,
+} from "./workflowRules.js";
+import type { Game, Scene } from "./runtime.js";
+
+/** 从审批清单剔除停用对象，避免已废弃的分支进入游戏。 */
+function active(blueprint: Blueprint, rows: WorkflowEntity[]) {
+  const disabled = new Set(
+    blueprint.workflowState.outlinePlans.flatMap((p) =>
+      p.items.filter((item) => !item.enabled).map((item) => item.id),
+    ),
+  );
+  return rows.filter((r) => r.status === "APPROVED" && !disabled.has(r.id));
+}
+
+/** 按定稿章节和分支顺序编译前向图。章节推进时结算效果，结局按优先级排列。 */
+export function compileGame(b: Blueprint): Game {
+  const chapters = active(b, b.chapters);
+  const endings = active(b, b.endings).sort(
+    (a, b) => Number(b.content.priority) - Number(a.content.priority),
+  );
+  if (!chapters.length || !endings.length)
+    throw Error("定稿缺少已审批章节或结局");
+  const cast = active(b, b.characters);
+  const branches = active(b, b.criticalBranches);
+  const scenes: Scene[] = [];
+  const location = String(b.initialWorldState?.content.initialLocation ?? "");
+  const finish = "runtime:finish";
+  chapters.forEach((chapter, i) => {
+    const day = i + 1;
+    const rows = branches.filter((r) => r.parentId === chapter.id);
+    const next = chapters[i + 1]?.id ?? finish;
+    const plan = b.chapterCharacterPlans.find(
+      (p) => p.parentId === chapter.id && p.status === "APPROVED",
+    );
+    const participants = (plan?.content.characters ?? []) as {
+      characterId: string;
+      knownInformation: string[];
+      forbiddenInformation: string[];
+    }[];
+    const actor = participants.find((person) =>
+      cast.some((c) => c.id === person.characterId),
+    );
+    const voice = {
+      speaker: actor?.characterId,
+      known: actor?.knownInformation,
+      forbidden: actor?.forbiddenInformation,
+    };
+    scenes.push({
+      id: chapter.id,
+      title: chapter.name,
+      day,
+      location,
+      ...voice,
+      body: String(chapter.content.summary),
+      choices: [
+        {
+          label: "继续",
+          target: rows[0]?.id ?? next,
+          effects: effectsSchema.parse(chapter.content.stateEffects ?? []),
+        },
+      ],
+    });
+    rows.forEach((row, j) => {
+      const target = rows[j + 1]?.id ?? next;
+      const conditional = row.content.triggerMode === "CONDITIONAL";
+      scenes.push({
+        id: row.id,
+        title: row.name,
+        day,
+        location,
+        ...voice,
+        body: String(row.content.background),
+        gate: conditional
+          ? conditionSchema.parse(row.content.triggerRule)
+          : null,
+        skip: conditional ? target : undefined,
+        choices: choiceSchema
+          .array()
+          .parse(row.content.choices)
+          .map((c) => ({
+            label: c.label,
+            target,
+            visible: c.hidden ? c.visibilityRule : null,
+            enabled: c.unlockRule,
+            effects: c.stateEffects,
+            endings: c.endingIds,
+          })),
+      });
+    });
+  });
+  const day = chapters.length;
+  scenes.push({
+    id: finish,
+    title: "终幕",
+    body: "选择已满足条件的结局。",
+    day,
+    location,
+    choices: endings.map((e) => ({ label: e.name, target: e.id })),
+  });
+  for (const e of endings)
+    scenes.push({
+      id: e.id,
+      day,
+      location,
+      title: e.name,
+      body: String(e.content.outcome),
+      ending: String(e.content.endingType),
+      gate: conditionSchema.nullable().parse(e.content.eligibilityRule),
+      choices: [],
+    });
+  return {
+    title: b.storyInput.name,
+    cast,
+    scenes,
+    catalog: getRuleCatalog(b),
+    initial: buildInitialRuleState(b),
+  };
+}

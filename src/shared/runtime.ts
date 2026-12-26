@@ -28,6 +28,8 @@ export interface Scene {
   gate?: RuleCondition | null;
   skip?: string;
   ending?: string;
+  known?: string[];
+  forbidden?: string[];
   speaker?: string;
   line?: string;
   message?: string;

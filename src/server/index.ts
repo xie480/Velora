@@ -75,6 +75,8 @@ guardedWorkflowRoutes.use("*", async (context, next) => {
 try {
   const { workflowRoutes, recoverInterruptedWorkflow } = await import("./routes/workflow.js");
   initializeWorkflow = recoverInterruptedWorkflow;
+  const { runtimeRoutes } = await import("./routes/runtime.js");
+  guardedWorkflowRoutes.route("/runtime", runtimeRoutes);
   guardedWorkflowRoutes.route("/", workflowRoutes);
 } catch {
   console.error("Workflow initialization failed; local diagnostics remain available.");
