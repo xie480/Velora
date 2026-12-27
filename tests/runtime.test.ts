@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { harbor } from "../src/shared/harbor.js";
-import { advance, audit, start, replay } from "../src/shared/runtime.js";
+import { advance, audit, start, replay, options } from "../src/shared/runtime.js";
 
 test("七日全部结局可重放且没有死节点", () => {
   const game = harbor();
@@ -82,4 +82,26 @@ test("同一路径的交易成本与产出只结算一次，禁止重复领取",
   assert.deepEqual(paid.used, ["tape:buy"]);
   game.scenes[1].choices[0].effects = choice.effects;
   assert.throws(() => advance(game, paid, 0), /未满足获取路径/);
+});
+
+test("结局按本次选择结算后的状态判定，不允许绕过门槛", () => {
+  const game = harbor();
+  const entry = game.scenes[0];
+  const ending = game.scenes.find((scene) => scene.ending)!;
+  ending.gate = { kind: "item", ownerId: "player", itemId: "tape", op: "gte", value: 1 };
+  for (const choice of entry.choices) choice.target = ending.id;
+  assert.deepEqual(options(game, start(game)).map((option) => option.enabled), [true, false]);
+  assert.equal(replay(game, [0]).scene, ending.id);
+  assert.throws(() => replay(game, [1]), /不可用/);
+});
+
+test("不可结算的选项不阻断同场可行路线，审计保留错误原因", () => {
+  const game = harbor();
+  game.scenes[0].choices[0].effects = [
+    { kind: "transferItem", itemId: "tape", quantity: 1, fromId: "player", toId: "lin" },
+  ];
+  assert.equal(options(game, start(game))[0].enabled, false);
+  const report = audit(game);
+  assert.match(report.issues.join(), /数量不足/);
+  assert.ok(Object.keys(report.routes).length);
 });

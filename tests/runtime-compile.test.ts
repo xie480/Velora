@@ -84,3 +84,29 @@ test("按章节结算后触发分支，关联结局不能覆盖优先级与资�
     audit(compileGame(b)).issues.some((issue) => issue.includes("secret")),
   );
 });
+
+test("按卷章序号推进，所有出场人物的计划变化只在章节继续时结算一次", () => {
+  const b = createBlueprint();
+  const volume = entity("volume", "v");
+  volume.content.volumeNumber = 1;
+  b.volumes = [volume];
+  const first = entity("chapter", "first");
+  const last = entity("chapter", "last");
+  first.parentId = last.parentId = volume.id;
+  first.content.chapterNumber = 1;
+  last.content.chapterNumber = 2;
+  b.chapters = [last, first];
+  b.endings = [entity("ending", "end")];
+  const actor = entity("character", "alice");
+  actor.content.dynamicAttributes = [{ key: "trust", label: "信任", initial: 1, min: 0, max: 5 }];
+  b.characters = [actor];
+  const plan = entity("chapterCharacterPlan", "plan");
+  plan.parentId = first.id;
+  plan.content.characters = [{ characterId: actor.id, attributeChanges: [{ key: "trust", delta: 2 }] }];
+  b.chapterCharacterPlans = [plan];
+  const game = compileGame(b);
+  const state = replay(game, [0, 0]);
+  assert.deepEqual(state.visits, ["first", "last", "runtime:finish"]);
+  assert.equal(state.rules.attributes.alice.trust, 3);
+  assert.deepEqual(replay(game, state.path), state);
+});

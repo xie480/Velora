@@ -1,4 +1,5 @@
 import {
+  chapterOrderKey,
   choiceSchema,
   type Blueprint,
   type WorkflowEntity,
@@ -24,6 +25,13 @@ function active(blueprint: Blueprint, rows: WorkflowEntity[]) {
 /** 按定稿章节和分支顺序编译前向图。章节推进时结算效果，结局按优先级排列。 */
 export function compileGame(b: Blueprint): Game {
   const chapters = active(b, b.chapters);
+  // 导入顺序可能与叙事顺序不同，单章无需比较。
+  chapters.sort((left, right) => {
+    const a = chapterOrderKey(b, left.id);
+    const z = chapterOrderKey(b, right.id);
+    if (!a || !z) throw Error("无法确定定稿卷章顺序");
+    return a[0] - z[0] || a[1] - z[1];
+  });
   const endings = active(b, b.endings).sort(
     (a, b) => Number(b.content.priority) - Number(a.content.priority),
   );
@@ -43,12 +51,21 @@ export function compileGame(b: Blueprint): Game {
     );
     const participants = (plan?.content.characters ?? []) as {
       characterId: string;
+      attributeChanges: { key: string; delta: number }[];
       knownInformation: string[];
       forbiddenInformation: string[];
     }[];
-    const actor = participants.find((person) =>
+    const present = participants.filter((person) =>
       cast.some((c) => c.id === person.characterId),
     );
+    const actor = present[0];
+    // 章节只退出一次，分支沿用人物知识但不能再次应用属性变化。
+    const effects = effectsSchema.parse(chapter.content.stateEffects ?? []);
+    for (const person of present) {
+      for (const change of person.attributeChanges) {
+        effects.push({ kind: "attributeDelta", subjectId: person.characterId, ...change });
+      }
+    }
     const voice = {
       time: String(chapter.content.startTime),
       speaker: actor?.characterId,
@@ -66,7 +83,7 @@ export function compileGame(b: Blueprint): Game {
         {
           label: "继续",
           target: rows[0]?.id ?? next,
-          effects: effectsSchema.parse(chapter.content.stateEffects ?? []),
+          effects,
         },
       ],
     });
@@ -79,6 +96,7 @@ export function compileGame(b: Blueprint): Game {
         day,
         location,
         ...voice,
+        time: String(row.content.triggerTiming),
         body: String(row.content.background),
         gate: conditional
           ? conditionSchema.parse(row.content.triggerRule)
