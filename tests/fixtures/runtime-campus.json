@@ -1,0 +1,1288 @@
+{
+  "schemaVersion": 6,
+  "blueprintVersion": 1,
+  "metadata": {
+    "id": "blueprint-3368db17-1f7b-4701-974c-a871dae24b5f",
+    "title": "学院照片调查",
+    "createdAt": "2026-12-27T22:58:12.096Z",
+    "updatedAt": "2026-12-27T22:58:12.809Z",
+    "parentVersion": 1,
+    "description": "完整八阶段蓝图",
+    "userNote": "模型响应为确定性测试夹具"
+  },
+  "storyInput": {
+    "name": "学院照片调查",
+    "genre": "悬疑",
+    "tags": [],
+    "outline": "调查照片与旧校园秘密",
+    "background": "",
+    "worldView": "",
+    "era": "",
+    "locations": [],
+    "themes": [],
+    "coreConflict": "",
+    "tone": "",
+    "presetCharacters": [
+      "Alice",
+      "Bob"
+    ],
+    "candidateCharacters": [],
+    "presetEvents": [],
+    "presetBranches": [],
+    "presetEndings": [],
+    "requiredContent": [],
+    "forbiddenChanges": [],
+    "expectedLength": "",
+    "notes": "",
+    "volumeChapterCounts": [
+      2
+    ]
+  },
+  "workflowState": {
+    "currentStage": "review",
+    "selectedObjectId": "blueprint-review",
+    "contentRevision": 44,
+    "stageConfirmations": {
+      "story": true,
+      "characters": true,
+      "items": true,
+      "endings": true,
+      "chapters": true,
+      "branches": true,
+      "systems": true,
+      "review": true
+    },
+    "outlinePlans": [
+      {
+        "id": "outline-characters",
+        "stageId": "characters",
+        "type": "AI_PLANNED",
+        "parentId": null,
+        "name": "人物规划",
+        "status": "APPROVED",
+        "revision": 1,
+        "userModified": false,
+        "reviewReasons": [],
+        "items": [
+          {
+            "id": "character-0b1f9f74-5987-4b9b-a42e-dc04faf34bb4",
+            "name": "Alice",
+            "kind": "character",
+            "source": "USER",
+            "purpose": "推进调查线并为结局提供必要依据",
+            "required": true,
+            "enabled": true,
+            "relatedIds": [],
+            "userModified": false
+          },
+          {
+            "id": "character-0437843b-756b-4290-82d8-f18590df7ff2",
+            "name": "Bob",
+            "kind": "character",
+            "source": "USER",
+            "purpose": "推进调查线并为结局提供必要依据",
+            "required": true,
+            "enabled": true,
+            "relatedIds": [],
+            "userModified": false
+          }
+        ],
+        "dependencies": []
+      },
+      {
+        "id": "outline-endings",
+        "stageId": "endings",
+        "type": "AI_PLANNED",
+        "parentId": null,
+        "name": "结局规划",
+        "status": "APPROVED",
+        "revision": 1,
+        "userModified": false,
+        "reviewReasons": [],
+        "items": [
+          {
+            "id": "ending-a9c4f8cf-ed76-49f5-a5b4-60af0de9d525",
+            "name": "公开档案",
+            "kind": "ending",
+            "source": "AI",
+            "purpose": "推进调查线并为结局提供必要依据",
+            "required": true,
+            "enabled": true,
+            "relatedIds": [],
+            "userModified": false
+          },
+          {
+            "id": "ending-bcea5b29-5a88-482b-a8f4-59a7b4ef3a89",
+            "name": "封存照片",
+            "kind": "ending",
+            "source": "AI",
+            "purpose": "推进调查线并为结局提供必要依据",
+            "required": true,
+            "enabled": true,
+            "relatedIds": [],
+            "userModified": false
+          }
+        ],
+        "dependencies": []
+      },
+      {
+        "id": "outline-systems",
+        "stageId": "systems",
+        "type": "AI_PLANNED",
+        "parentId": null,
+        "name": "SLG 系统规划",
+        "status": "APPROVED",
+        "revision": 1,
+        "userModified": false,
+        "reviewReasons": [],
+        "items": [
+          {
+            "id": "gameSystem-8bb5ba26-2cfe-4037-80df-3d38b3a04c7c",
+            "name": "线索系统",
+            "kind": "gameSystem",
+            "source": "AI",
+            "purpose": "推进调查线并为结局提供必要依据",
+            "required": true,
+            "enabled": true,
+            "relatedIds": [],
+            "userModified": false
+          }
+        ],
+        "dependencies": []
+      },
+      {
+        "id": "outline-branches-chapter-1-1",
+        "stageId": "branches",
+        "type": "AI_PLANNED",
+        "parentId": "chapter-1-1",
+        "name": "关键分支规划",
+        "status": "APPROVED",
+        "revision": 1,
+        "userModified": false,
+        "reviewReasons": [],
+        "items": [
+          {
+            "id": "criticalBranch-f2579842-8bfe-498d-aa21-e243c154eaec",
+            "name": "是否公开照片",
+            "kind": "criticalBranch",
+            "source": "AI",
+            "purpose": "推进调查线并为结局提供必要依据",
+            "required": true,
+            "enabled": true,
+            "relatedIds": [],
+            "userModified": false,
+            "branchPlan": {
+              "triggerMode": "CONDITIONAL",
+              "triggerTiming": "取得照片后、与同伴分别前",
+              "triggerConditions": [
+                "已取得照片"
+              ],
+              "triggerRule": {
+                "kind": "item",
+                "ownerId": "player",
+                "itemId": "photo",
+                "op": "gte",
+                "value": 1
+              },
+              "options": [
+                {
+                  "id": "reveal",
+                  "label": "公开照片",
+                  "description": "向同伴共享调查线索"
+                },
+                {
+                  "id": "keep",
+                  "label": "暂时保密",
+                  "description": "保留照片继续独自核查"
+                }
+              ]
+            }
+          }
+        ],
+        "dependencies": []
+      },
+      {
+        "id": "outline-branches-chapter-1-2",
+        "stageId": "branches",
+        "type": "AI_PLANNED",
+        "parentId": "chapter-1-2",
+        "name": "关键分支规划",
+        "status": "APPROVED",
+        "revision": 1,
+        "userModified": false,
+        "reviewReasons": [],
+        "items": [
+          {
+            "id": "criticalBranch-d034be18-5529-44d4-b7af-1bf5dff1489c",
+            "name": "是否公开照片",
+            "kind": "criticalBranch",
+            "source": "AI",
+            "purpose": "推进调查线并为结局提供必要依据",
+            "required": true,
+            "enabled": true,
+            "relatedIds": [],
+            "userModified": false,
+            "branchPlan": {
+              "triggerMode": "CONDITIONAL",
+              "triggerTiming": "取得照片后、与同伴分别前",
+              "triggerConditions": [
+                "已取得照片"
+              ],
+              "triggerRule": {
+                "kind": "item",
+                "ownerId": "player",
+                "itemId": "photo",
+                "op": "gte",
+                "value": 1
+              },
+              "options": [
+                {
+                  "id": "reveal",
+                  "label": "公开照片",
+                  "description": "向同伴共享调查线索"
+                },
+                {
+                  "id": "keep",
+                  "label": "暂时保密",
+                  "description": "保留照片继续独自核查"
+                }
+              ]
+            }
+          }
+        ],
+        "dependencies": []
+      }
+    ],
+    "additionSuggestions": [],
+    "review": {
+      "status": "APPROVED",
+      "basedOnContentRevision": 44,
+      "issues": [
+        {
+          "id": "rule-1",
+          "severity": "WARNING",
+          "category": "Ending",
+          "message": "公开档案与封存照片共用结算点和优先级，需核对条件是否互斥",
+          "entityIds": [
+            "ending-a9c4f8cf-ed76-49f5-a5b4-60af0de9d525",
+            "ending-bcea5b29-5a88-482b-a8f4-59a7b4ef3a89"
+          ],
+          "suggestion": "当前未进行全局约束求解；请确认仲裁规则或指定不同优先级。"
+        },
+        {
+          "id": "check-2",
+          "severity": "SUGGESTION",
+          "category": "Story",
+          "message": "结构检查通过；请结合 AI 总体检查核对主线冲突、人物 OOC 与揭示依据",
+          "entityIds": [],
+          "suggestion": ""
+        }
+      ],
+      "reviewedAt": "2026-12-27T22:58:12.755Z"
+    },
+    "activeGeneration": null,
+    "generationError": null,
+    "generationFailure": null
+  },
+  "storyBible": {
+    "id": "story-bible",
+    "kind": "storyBible",
+    "parentId": null,
+    "name": "Story Bible",
+    "status": "APPROVED",
+    "source": "AI",
+    "userModified": false,
+    "revision": 1,
+    "dependencies": [],
+    "reviewReasons": [],
+    "content": {
+      "sourceProjectName": "学院照片调查",
+      "sourceGenre": "悬疑",
+      "sourceTags": [],
+      "sourceOutline": "调查照片与旧校园秘密",
+      "sourceBackground": "",
+      "sourceWorldView": "",
+      "sourceEra": "",
+      "sourceLocations": [],
+      "sourceThemes": [],
+      "sourceCoreConflict": "",
+      "sourceTone": "",
+      "presetCharacters": [
+        "Alice",
+        "Bob"
+      ],
+      "sourceCharacterCandidates": [],
+      "presetEvents": [],
+      "presetBranches": [],
+      "presetEndings": [],
+      "requiredContent": [],
+      "forbiddenChanges": [],
+      "sourceExpectedLength": "",
+      "sourceNotes": "",
+      "premise": "故事核心设定：围绕校园照片调查展开",
+      "worldBackground": "世界背景：围绕校园照片调查展开",
+      "worldRules": [
+        "调查线"
+      ],
+      "setting": "社会 / 科技 / 时代环境：围绕校园照片调查展开",
+      "startingState": "故事起始状态：围绕校园照片调查展开",
+      "mainConflict": "主要矛盾：围绕校园照片调查展开",
+      "coreSecret": "核心秘密：围绕校园照片调查展开",
+      "factions": [],
+      "locations": [
+        "学院",
+        "档案室"
+      ],
+      "themes": [
+        "调查线"
+      ],
+      "immutableFacts": [
+        "调查线"
+      ],
+      "unrevealedInformation": []
+    }
+  },
+  "characters": [
+    {
+      "id": "character-0b1f9f74-5987-4b9b-a42e-dc04faf34bb4",
+      "kind": "character",
+      "parentId": null,
+      "name": "Alice",
+      "status": "APPROVED",
+      "source": "USER",
+      "userModified": false,
+      "revision": 1,
+      "dependencies": [],
+      "reviewReasons": [],
+      "content": {
+        "basicProfile": "基础资料：围绕校园照片调查展开",
+        "identity": "身份：围绕校园照片调查展开",
+        "appearance": "外貌：围绕校园照片调查展开",
+        "background": "背景：围绕校园照片调查展开",
+        "family": "家庭：围绕校园照片调查展开",
+        "importantPast": "重要过去：围绕校园照片调查展开",
+        "personality": "性格：围绕校园照片调查展开",
+        "values": [
+          "调查线"
+        ],
+        "likes": [],
+        "dislikes": [],
+        "desire": "欲望：围绕校园照片调查展开",
+        "fear": "恐惧：围绕校园照片调查展开",
+        "weaknesses": [],
+        "secret": "秘密：围绕校园照片调查展开",
+        "shortTermGoal": "短期目标：围绕校园照片调查展开",
+        "longTermGoal": "长期目标：围绕校园照片调查展开",
+        "behaviorStyle": "行为风格：围绕校园照片调查展开",
+        "speechStyle": "谈吐风格：围绕校园照片调查展开",
+        "commonExpressions": [],
+        "forbiddenExpressions": [],
+        "emotions": "情绪表现：围绕校园照片调查展开",
+        "initialAttitude": "对主角初始态度：围绕校园照片调查展开",
+        "dynamicAttributes": [
+          {
+            "key": "trust",
+            "label": "信任",
+            "min": 0,
+            "max": 100,
+            "initial": 20
+          }
+        ]
+      }
+    },
+    {
+      "id": "character-0437843b-756b-4290-82d8-f18590df7ff2",
+      "kind": "character",
+      "parentId": null,
+      "name": "Bob",
+      "status": "APPROVED",
+      "source": "USER",
+      "userModified": false,
+      "revision": 1,
+      "dependencies": [],
+      "reviewReasons": [],
+      "content": {
+        "basicProfile": "基础资料：围绕校园照片调查展开",
+        "identity": "身份：围绕校园照片调查展开",
+        "appearance": "外貌：围绕校园照片调查展开",
+        "background": "背景：围绕校园照片调查展开",
+        "family": "家庭：围绕校园照片调查展开",
+        "importantPast": "重要过去：围绕校园照片调查展开",
+        "personality": "性格：围绕校园照片调查展开",
+        "values": [
+          "调查线"
+        ],
+        "likes": [],
+        "dislikes": [],
+        "desire": "欲望：围绕校园照片调查展开",
+        "fear": "恐惧：围绕校园照片调查展开",
+        "weaknesses": [],
+        "secret": "秘密：围绕校园照片调查展开",
+        "shortTermGoal": "短期目标：围绕校园照片调查展开",
+        "longTermGoal": "长期目标：围绕校园照片调查展开",
+        "behaviorStyle": "行为风格：围绕校园照片调查展开",
+        "speechStyle": "谈吐风格：围绕校园照片调查展开",
+        "commonExpressions": [],
+        "forbiddenExpressions": [],
+        "emotions": "情绪表现：围绕校园照片调查展开",
+        "initialAttitude": "对主角初始态度：围绕校园照片调查展开",
+        "dynamicAttributes": [
+          {
+            "key": "trust",
+            "label": "信任",
+            "min": 0,
+            "max": 100,
+            "initial": 20
+          }
+        ]
+      }
+    }
+  ],
+  "relationships": {
+    "id": "relationships",
+    "kind": "relationships",
+    "parentId": null,
+    "name": "人物关系与规则底座",
+    "status": "APPROVED",
+    "source": "AI",
+    "userModified": false,
+    "revision": 1,
+    "dependencies": [],
+    "reviewReasons": [],
+    "content": {
+      "summary": "关系总览：围绕校园照片调查展开",
+      "relationships": [
+        {
+          "fromCharacterId": "character-0b1f9f74-5987-4b9b-a42e-dc04faf34bb4",
+          "toCharacterId": "character-0437843b-756b-4290-82d8-f18590df7ff2",
+          "relationship": "合作调查，尚未完全信任"
+        }
+      ],
+      "ruleCatalog": {
+        "playerAttributes": [],
+        "relationshipMetrics": [],
+        "flags": [
+          {
+            "key": "promise",
+            "label": "保密承诺",
+            "type": "boolean",
+            "initial": false
+          }
+        ],
+        "events": [
+          {
+            "id": "noteFound",
+            "name": "发现档案笔记",
+            "initial": false
+          }
+        ]
+      }
+    }
+  },
+  "itemCatalog": {
+    "id": "item-catalog",
+    "kind": "itemCatalog",
+    "parentId": null,
+    "name": "道具与获取路径",
+    "status": "APPROVED",
+    "source": "AI",
+    "userModified": false,
+    "revision": 1,
+    "dependencies": [],
+    "reviewReasons": [],
+    "content": {
+      "summary": "道具规划总览：围绕校园照片调查展开",
+      "items": [
+        {
+          "id": "photo",
+          "name": "旧照片",
+          "description": "调查起点",
+          "purpose": "触发照片调查和分支",
+          "keyItem": true,
+          "unique": true,
+          "consumable": false,
+          "stackable": false,
+          "worldQuantity": 1,
+          "initialOwners": [
+            {
+              "ownerId": "player",
+              "quantity": 1
+            }
+          ],
+          "initialLocations": [],
+          "characterLinks": [],
+          "acquisitionPaths": [
+            {
+              "id": "initial-photo",
+              "name": "开局持有照片",
+              "kind": "initial",
+              "source": {
+                "kind": "world",
+                "description": "故事开始前收到的旧照片"
+              },
+              "recipientId": "player",
+              "quantity": 1,
+              "condition": {
+                "kind": "always"
+              },
+              "once": true,
+              "missable": false,
+              "eventIds": [],
+              "notes": "通过开局分配持有，不需要剧情获得效果"
+            }
+          ]
+        },
+        {
+          "id": "archive-note",
+          "name": "档案笔记",
+          "description": "档案室保留的调查笔记",
+          "purpose": "发现后交给同伴核对照片来源",
+          "keyItem": true,
+          "unique": true,
+          "consumable": false,
+          "stackable": false,
+          "worldQuantity": 1,
+          "initialOwners": [],
+          "initialLocations": [
+            {
+              "location": "档案室",
+              "quantity": 1
+            }
+          ],
+          "characterLinks": [
+            {
+              "characterId": "character-0b1f9f74-5987-4b9b-a42e-dc04faf34bb4",
+              "role": "related",
+              "notes": "负责核对笔记，不代表开局持有"
+            }
+          ],
+          "acquisitionPaths": [
+            {
+              "id": "find-note",
+              "name": "探索档案室",
+              "kind": "explore",
+              "source": {
+                "kind": "location",
+                "location": "档案室"
+              },
+              "recipientId": "player",
+              "quantity": 1,
+              "condition": {
+                "kind": "item",
+                "ownerId": "player",
+                "itemId": "photo",
+                "op": "gte",
+                "value": 1
+              },
+              "once": true,
+              "missable": false,
+              "eventIds": [
+                "noteFound"
+              ],
+              "notes": "在第一章找到笔记"
+            },
+            {
+              "id": "share-note",
+              "name": "交给同伴",
+              "kind": "gift",
+              "source": {
+                "kind": "character",
+                "characterId": "player"
+              },
+              "recipientId": "character-0b1f9f74-5987-4b9b-a42e-dc04faf34bb4",
+              "quantity": 1,
+              "condition": {
+                "kind": "item",
+                "ownerId": "player",
+                "itemId": "archive-note",
+                "op": "gte",
+                "value": 1
+              },
+              "once": true,
+              "missable": true,
+              "eventIds": [],
+              "notes": "第一章公开照片选项中转交"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "endings": [
+    {
+      "id": "ending-a9c4f8cf-ed76-49f5-a5b4-60af0de9d525",
+      "kind": "ending",
+      "parentId": null,
+      "name": "公开档案",
+      "status": "APPROVED",
+      "source": "AI",
+      "userModified": false,
+      "revision": 1,
+      "dependencies": [],
+      "reviewReasons": [],
+      "content": {
+        "endingType": "TRUE",
+        "outcome": "清晨，档案室门前排起长队。Alice 把照片贴上了公告栏。",
+        "characterIds": [
+          "character-0b1f9f74-5987-4b9b-a42e-dc04faf34bb4",
+          "character-0437843b-756b-4290-82d8-f18590df7ff2"
+        ],
+        "themeMeaning": "主题意义：围绕校园照片调查展开",
+        "prerequisites": [
+          "调查线"
+        ],
+        "relationshipRequirements": [],
+        "requiredEvents": [],
+        "forbiddenEvents": [],
+        "flagRequirements": [],
+        "informationRequirements": [],
+        "itemRequirements": [],
+        "setup": [
+          "调查线"
+        ],
+        "foreshadowing": [],
+        "payoffs": [],
+        "routes": [
+          "调查线"
+        ],
+        "eligibilityRule": {
+          "kind": "flag",
+          "key": "promise",
+          "op": "eq",
+          "value": true
+        },
+        "resolutionPoint": "结局结算时机：围绕校园照片调查展开",
+        "priority": 0
+      }
+    },
+    {
+      "id": "ending-bcea5b29-5a88-482b-a8f4-59a7b4ef3a89",
+      "kind": "ending",
+      "parentId": null,
+      "name": "封存照片",
+      "status": "APPROVED",
+      "source": "AI",
+      "userModified": false,
+      "revision": 1,
+      "dependencies": [],
+      "reviewReasons": [],
+      "content": {
+        "endingType": "NORMAL",
+        "outcome": "你封好牛皮纸袋。Alice 收起钥匙，和你走进雨幕。",
+        "characterIds": [
+          "character-0b1f9f74-5987-4b9b-a42e-dc04faf34bb4",
+          "character-0437843b-756b-4290-82d8-f18590df7ff2"
+        ],
+        "themeMeaning": "主题意义：围绕校园照片调查展开",
+        "prerequisites": [
+          "调查线"
+        ],
+        "relationshipRequirements": [],
+        "requiredEvents": [],
+        "forbiddenEvents": [],
+        "flagRequirements": [],
+        "informationRequirements": [],
+        "itemRequirements": [],
+        "setup": [
+          "调查线"
+        ],
+        "foreshadowing": [],
+        "payoffs": [],
+        "routes": [
+          "调查线"
+        ],
+        "eligibilityRule": {
+          "kind": "flag",
+          "key": "promise",
+          "op": "eq",
+          "value": false
+        },
+        "resolutionPoint": "结局结算时机：围绕校园照片调查展开",
+        "priority": 0
+      }
+    }
+  ],
+  "volumes": [
+    {
+      "id": "volume-1",
+      "kind": "volume",
+      "parentId": null,
+      "name": "第 1 卷",
+      "status": "APPROVED",
+      "source": "AI",
+      "userModified": false,
+      "revision": 1,
+      "dependencies": [],
+      "reviewReasons": [],
+      "content": {
+        "volumeNumber": 1,
+        "theme": "本卷主题：围绕校园照片调查展开",
+        "storyPhase": "剧情阶段：围绕校园照片调查展开",
+        "conflict": "核心冲突：围绕校园照片调查展开",
+        "characterIds": [
+          "character-0b1f9f74-5987-4b9b-a42e-dc04faf34bb4",
+          "character-0437843b-756b-4290-82d8-f18590df7ff2"
+        ],
+        "endingIds": [
+          "ending-a9c4f8cf-ed76-49f5-a5b4-60af0de9d525",
+          "ending-bcea5b29-5a88-482b-a8f4-59a7b4ef3a89"
+        ],
+        "foreshadowing": [],
+        "endingState": "本卷结束故事状态：围绕校园照片调查展开"
+      }
+    }
+  ],
+  "chapters": [
+    {
+      "id": "chapter-1-1",
+      "kind": "chapter",
+      "parentId": "volume-1",
+      "name": "第 1 卷 · Chapter 1",
+      "status": "APPROVED",
+      "source": "AI",
+      "userModified": false,
+      "revision": 1,
+      "dependencies": [],
+      "reviewReasons": [],
+      "content": {
+        "chapterNumber": 1,
+        "storyPhase": "故事阶段：围绕校园照片调查展开",
+        "theme": "主题：围绕校园照片调查展开",
+        "conflict": "主要矛盾：围绕校园照片调查展开",
+        "summary": "剧情概要：围绕校园照片调查展开",
+        "startTime": "起始时间：围绕校园照片调查展开",
+        "duration": "预计时间跨度：围绕校园照片调查展开",
+        "endCondition": "Chapter End Condition：围绕校园照片调查展开",
+        "requiredBeats": [
+          "调查线"
+        ],
+        "optionalEvents": [],
+        "forbiddenEvents": [],
+        "routes": [
+          "调查线"
+        ],
+        "endingIds": [
+          "ending-a9c4f8cf-ed76-49f5-a5b4-60af0de9d525",
+          "ending-bcea5b29-5a88-482b-a8f4-59a7b4ef3a89"
+        ],
+        "introducedForeshadowing": [],
+        "resolvedForeshadowing": [],
+        "retainedConditions": [],
+        "stateEffects": [
+          {
+            "kind": "transferItem",
+            "fromId": "location:档案室",
+            "toId": "player",
+            "itemId": "archive-note",
+            "quantity": 1,
+            "acquisitionPathId": "find-note"
+          },
+          {
+            "kind": "recordEvent",
+            "eventId": "noteFound"
+          }
+        ],
+        "requirementEvidence": []
+      }
+    },
+    {
+      "id": "chapter-1-2",
+      "kind": "chapter",
+      "parentId": "volume-1",
+      "name": "第 1 卷 · Chapter 2",
+      "status": "APPROVED",
+      "source": "AI",
+      "userModified": false,
+      "revision": 1,
+      "dependencies": [],
+      "reviewReasons": [],
+      "content": {
+        "chapterNumber": 2,
+        "storyPhase": "故事阶段：围绕校园照片调查展开",
+        "theme": "主题：围绕校园照片调查展开",
+        "conflict": "主要矛盾：围绕校园照片调查展开",
+        "summary": "剧情概要：围绕校园照片调查展开",
+        "startTime": "起始时间：围绕校园照片调查展开",
+        "duration": "预计时间跨度：围绕校园照片调查展开",
+        "endCondition": "Chapter End Condition：围绕校园照片调查展开",
+        "requiredBeats": [
+          "调查线"
+        ],
+        "optionalEvents": [],
+        "forbiddenEvents": [],
+        "routes": [
+          "调查线"
+        ],
+        "endingIds": [
+          "ending-a9c4f8cf-ed76-49f5-a5b4-60af0de9d525",
+          "ending-bcea5b29-5a88-482b-a8f4-59a7b4ef3a89"
+        ],
+        "introducedForeshadowing": [],
+        "resolvedForeshadowing": [],
+        "retainedConditions": [],
+        "stateEffects": [],
+        "requirementEvidence": []
+      }
+    }
+  ],
+  "chapterCharacterPlans": [
+    {
+      "id": "plan-chapter-1-1",
+      "kind": "chapterCharacterPlan",
+      "parentId": "chapter-1-1",
+      "name": "第 1 卷 · Chapter 1 · 人物变化",
+      "status": "APPROVED",
+      "source": "AI",
+      "userModified": false,
+      "revision": 1,
+      "dependencies": [],
+      "reviewReasons": [],
+      "content": {
+        "characters": [
+          {
+            "characterId": "character-0b1f9f74-5987-4b9b-a42e-dc04faf34bb4",
+            "startState": "谨慎",
+            "goal": "找到照片来源",
+            "mentalChange": "建立信任",
+            "relationshipChange": "愿意合作",
+            "knownInformation": [
+              "照片存在"
+            ],
+            "forbiddenInformation": [
+              "旧案真相"
+            ],
+            "attributeChanges": [
+              {
+                "key": "trust",
+                "delta": 5
+              }
+            ],
+            "endState": "愿意共享线索"
+          },
+          {
+            "characterId": "character-0437843b-756b-4290-82d8-f18590df7ff2",
+            "startState": "谨慎",
+            "goal": "找到照片来源",
+            "mentalChange": "建立信任",
+            "relationshipChange": "愿意合作",
+            "knownInformation": [
+              "照片存在"
+            ],
+            "forbiddenInformation": [
+              "旧案真相"
+            ],
+            "attributeChanges": [
+              {
+                "key": "trust",
+                "delta": 5
+              }
+            ],
+            "endState": "愿意共享线索"
+          }
+        ]
+      }
+    },
+    {
+      "id": "plan-chapter-1-2",
+      "kind": "chapterCharacterPlan",
+      "parentId": "chapter-1-2",
+      "name": "第 1 卷 · Chapter 2 · 人物变化",
+      "status": "APPROVED",
+      "source": "AI",
+      "userModified": false,
+      "revision": 1,
+      "dependencies": [],
+      "reviewReasons": [],
+      "content": {
+        "characters": [
+          {
+            "characterId": "character-0b1f9f74-5987-4b9b-a42e-dc04faf34bb4",
+            "startState": "谨慎",
+            "goal": "找到照片来源",
+            "mentalChange": "建立信任",
+            "relationshipChange": "愿意合作",
+            "knownInformation": [
+              "照片存在"
+            ],
+            "forbiddenInformation": [
+              "旧案真相"
+            ],
+            "attributeChanges": [
+              {
+                "key": "trust",
+                "delta": 5
+              }
+            ],
+            "endState": "愿意共享线索"
+          },
+          {
+            "characterId": "character-0437843b-756b-4290-82d8-f18590df7ff2",
+            "startState": "谨慎",
+            "goal": "找到照片来源",
+            "mentalChange": "建立信任",
+            "relationshipChange": "愿意合作",
+            "knownInformation": [
+              "照片存在"
+            ],
+            "forbiddenInformation": [
+              "旧案真相"
+            ],
+            "attributeChanges": [
+              {
+                "key": "trust",
+                "delta": 5
+              }
+            ],
+            "endState": "愿意共享线索"
+          }
+        ]
+      }
+    }
+  ],
+  "criticalBranches": [
+    {
+      "id": "criticalBranch-f2579842-8bfe-498d-aa21-e243c154eaec",
+      "kind": "criticalBranch",
+      "parentId": "chapter-1-1",
+      "name": "是否公开照片",
+      "status": "APPROVED",
+      "source": "AI",
+      "userModified": false,
+      "revision": 1,
+      "dependencies": [],
+      "reviewReasons": [],
+      "content": {
+        "background": "出现背景：围绕校园照片调查展开",
+        "triggerMode": "CONDITIONAL",
+        "triggerTiming": "取得照片后、与同伴分别前",
+        "triggerConditions": [
+          "已取得照片"
+        ],
+        "triggerRule": {
+          "kind": "item",
+          "ownerId": "player",
+          "itemId": "photo",
+          "op": "gte",
+          "value": 1
+        },
+        "preconditions": [],
+        "choices": [
+          {
+            "id": "reveal",
+            "label": "公开照片",
+            "description": "向同伴共享调查线索",
+            "hidden": false,
+            "unlockConditions": [],
+            "effects": [
+              "公开照片"
+            ],
+            "relationshipEffects": [
+              "影响信任"
+            ],
+            "futureChapterEffects": [
+              "改变第二章调查方式"
+            ],
+            "opensRoutes": [
+              "调查线"
+            ],
+            "closesRoutes": [],
+            "endingIds": [
+              "ending-a9c4f8cf-ed76-49f5-a5b4-60af0de9d525",
+              "ending-bcea5b29-5a88-482b-a8f4-59a7b4ef3a89"
+            ],
+            "visibilityRule": null,
+            "unlockRule": {
+              "kind": "item",
+              "ownerId": "player",
+              "itemId": "archive-note",
+              "op": "gte",
+              "value": 1
+            },
+            "stateEffects": [
+              {
+                "kind": "setFlag",
+                "key": "promise",
+                "value": true
+              },
+              {
+                "kind": "transferItem",
+                "fromId": "player",
+                "toId": "character-0b1f9f74-5987-4b9b-a42e-dc04faf34bb4",
+                "itemId": "archive-note",
+                "quantity": 1,
+                "acquisitionPathId": "share-note"
+              }
+            ]
+          },
+          {
+            "id": "keep",
+            "label": "暂时保密",
+            "description": "保留照片继续独自核查",
+            "hidden": true,
+            "unlockConditions": [
+              "获得保密承诺"
+            ],
+            "effects": [
+              "暂时保密"
+            ],
+            "relationshipEffects": [
+              "影响信任"
+            ],
+            "futureChapterEffects": [
+              "改变第二章调查方式"
+            ],
+            "opensRoutes": [
+              "调查线"
+            ],
+            "closesRoutes": [],
+            "endingIds": [
+              "ending-a9c4f8cf-ed76-49f5-a5b4-60af0de9d525",
+              "ending-bcea5b29-5a88-482b-a8f4-59a7b4ef3a89"
+            ],
+            "visibilityRule": {
+              "kind": "flag",
+              "key": "promise",
+              "op": "eq",
+              "value": true
+            },
+            "unlockRule": {
+              "kind": "flag",
+              "key": "promise",
+              "op": "eq",
+              "value": true
+            },
+            "stateEffects": [
+              {
+                "kind": "setFlag",
+                "key": "promise",
+                "value": false
+              }
+            ]
+          }
+        ],
+        "endingIds": [
+          "ending-a9c4f8cf-ed76-49f5-a5b4-60af0de9d525",
+          "ending-bcea5b29-5a88-482b-a8f4-59a7b4ef3a89"
+        ],
+        "foreshadowing": [],
+        "requirementEvidence": []
+      }
+    },
+    {
+      "id": "criticalBranch-d034be18-5529-44d4-b7af-1bf5dff1489c",
+      "kind": "criticalBranch",
+      "parentId": "chapter-1-2",
+      "name": "是否公开照片",
+      "status": "APPROVED",
+      "source": "AI",
+      "userModified": false,
+      "revision": 1,
+      "dependencies": [],
+      "reviewReasons": [],
+      "content": {
+        "background": "出现背景：围绕校园照片调查展开",
+        "triggerMode": "CONDITIONAL",
+        "triggerTiming": "取得照片后、与同伴分别前",
+        "triggerConditions": [
+          "已取得照片"
+        ],
+        "triggerRule": {
+          "kind": "item",
+          "ownerId": "player",
+          "itemId": "photo",
+          "op": "gte",
+          "value": 1
+        },
+        "preconditions": [],
+        "choices": [
+          {
+            "id": "reveal",
+            "label": "公开照片",
+            "description": "向同伴共享调查线索",
+            "hidden": false,
+            "unlockConditions": [],
+            "effects": [
+              "公开照片"
+            ],
+            "relationshipEffects": [
+              "影响信任"
+            ],
+            "futureChapterEffects": [
+              "改变第二章调查方式"
+            ],
+            "opensRoutes": [
+              "调查线"
+            ],
+            "closesRoutes": [],
+            "endingIds": [
+              "ending-a9c4f8cf-ed76-49f5-a5b4-60af0de9d525",
+              "ending-bcea5b29-5a88-482b-a8f4-59a7b4ef3a89"
+            ],
+            "visibilityRule": null,
+            "unlockRule": {
+              "kind": "always"
+            },
+            "stateEffects": [
+              {
+                "kind": "setFlag",
+                "key": "promise",
+                "value": true
+              }
+            ]
+          },
+          {
+            "id": "keep",
+            "label": "暂时保密",
+            "description": "保留照片继续独自核查",
+            "hidden": true,
+            "unlockConditions": [
+              "获得保密承诺"
+            ],
+            "effects": [
+              "暂时保密"
+            ],
+            "relationshipEffects": [
+              "影响信任"
+            ],
+            "futureChapterEffects": [
+              "改变第二章调查方式"
+            ],
+            "opensRoutes": [
+              "调查线"
+            ],
+            "closesRoutes": [],
+            "endingIds": [
+              "ending-a9c4f8cf-ed76-49f5-a5b4-60af0de9d525",
+              "ending-bcea5b29-5a88-482b-a8f4-59a7b4ef3a89"
+            ],
+            "visibilityRule": {
+              "kind": "flag",
+              "key": "promise",
+              "op": "eq",
+              "value": true
+            },
+            "unlockRule": {
+              "kind": "flag",
+              "key": "promise",
+              "op": "eq",
+              "value": true
+            },
+            "stateEffects": [
+              {
+                "kind": "setFlag",
+                "key": "promise",
+                "value": false
+              }
+            ]
+          }
+        ],
+        "endingIds": [
+          "ending-a9c4f8cf-ed76-49f5-a5b4-60af0de9d525",
+          "ending-bcea5b29-5a88-482b-a8f4-59a7b4ef3a89"
+        ],
+        "foreshadowing": [],
+        "requirementEvidence": []
+      }
+    }
+  ],
+  "gameSystems": [
+    {
+      "id": "gameSystem-8bb5ba26-2cfe-4037-80df-3d38b3a04c7c",
+      "kind": "gameSystem",
+      "parentId": null,
+      "name": "线索系统",
+      "status": "APPROVED",
+      "source": "AI",
+      "userModified": false,
+      "revision": 1,
+      "dependencies": [],
+      "reviewReasons": [],
+      "content": {
+        "systemType": "系统类型：围绕校园照片调查展开",
+        "reason": "为什么需要：围绕校园照片调查展开",
+        "gameplayValue": "玩法价值：围绕校园照片调查展开",
+        "chapterIds": [
+          "chapter-1-1",
+          "chapter-1-2"
+        ],
+        "characterIds": [
+          "character-0b1f9f74-5987-4b9b-a42e-dc04faf34bb4",
+          "character-0437843b-756b-4290-82d8-f18590df7ff2"
+        ],
+        "endingIds": [
+          "ending-a9c4f8cf-ed76-49f5-a5b4-60af0de9d525",
+          "ending-bcea5b29-5a88-482b-a8f4-59a7b4ef3a89"
+        ],
+        "worldPresentation": "世界观表现形式：围绕校园照片调查展开",
+        "configuration": {
+          "clueVisibility": "公开或仅本人可见"
+        }
+      }
+    }
+  ],
+  "initialWorldState": {
+    "id": "initial-world-state",
+    "kind": "initialWorldState",
+    "parentId": null,
+    "name": "Initial World State",
+    "status": "APPROVED",
+    "source": "AI",
+    "userModified": false,
+    "revision": 1,
+    "dependencies": [],
+    "reviewReasons": [],
+    "content": {
+      "initialTime": "初始时间：围绕校园照片调查展开",
+      "initialLocation": "学院",
+      "accessibleLocations": [
+        "学院",
+        "档案室"
+      ],
+      "characterLocations": {
+        "character-0b1f9f74-5987-4b9b-a42e-dc04faf34bb4": "学院",
+        "character-0437843b-756b-4290-82d8-f18590df7ff2": "学院"
+      },
+      "characterRelationships": [],
+      "characterAttributes": {
+        "character-0b1f9f74-5987-4b9b-a42e-dc04faf34bb4": {
+          "trust": 20
+        },
+        "character-0437843b-756b-4290-82d8-f18590df7ff2": {
+          "trust": 20
+        }
+      },
+      "playerAttributes": {},
+      "inventory": [
+        "photo"
+      ],
+      "itemInventory": {
+        "player": {
+          "photo": 1,
+          "archive-note": 0
+        },
+        "character-0b1f9f74-5987-4b9b-a42e-dc04faf34bb4": {
+          "photo": 0,
+          "archive-note": 0
+        },
+        "character-0437843b-756b-4290-82d8-f18590df7ff2": {
+          "photo": 0,
+          "archive-note": 0
+        },
+        "location:学院": {
+          "photo": 0,
+          "archive-note": 0
+        },
+        "location:档案室": {
+          "photo": 0,
+          "archive-note": 1
+        }
+      },
+      "publicInformation": [],
+      "hiddenInformation": [],
+      "flags": {
+        "promise": false
+      },
+      "historicalEvents": []
+    }
+  }
+}
