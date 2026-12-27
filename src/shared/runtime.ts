@@ -16,6 +16,7 @@ export interface Option {
   visible?: RuleCondition | null;
   enabled?: RuleCondition | null;
   effects?: RuleEffect[];
+  characterEffects?: Extract<RuleEffect, { kind: "attributeDelta" }>[][];
 }
 export interface Scene {
   id: string;
@@ -37,6 +38,7 @@ export interface Scene {
   post?: string;
 }
 export interface Game {
+  replayVersion?: number;
   title: string;
   places?: string[];
   scenes: Scene[];
@@ -152,9 +154,16 @@ function settle(game: Game, state: Progress, choice: Option, index: number): Pro
     ? applyRuleEffects(effects, state.rules, game.catalog, game.cast)
     : { ok: true as const, state: state.rules };
   if (!result.ok) throw Error(result.errors.join("，"));
+  // 按人物分组执行，所有组均成功才允许进入下一场或触发分支。
+  let rules = result.state;
+  for (const changes of choice.characterEffects ?? []) {
+    const update = applyRuleEffects(changes, rules, game.catalog, game.cast);
+    if (!update.ok) throw Error(update.errors.join("，"));
+    rules = update.state;
+  }
   let next = sceneAt(game, choice.target);
   const seen = new Set(state.visits);
-  while (!passes(next.gate, result.state)) {
+  while (!passes(next.gate, rules)) {
     if (!next.skip) return null;
     if (seen.has(next.id)) throw Error("跳转成环");
     seen.add(next.id);
@@ -163,7 +172,7 @@ function settle(game: Game, state: Progress, choice: Option, index: number): Pro
   if (seen.has(next.id)) throw Error("路线成环");
 
   return {
-    rules: result.state,
+    rules,
     scene: next.id,
     visits: [...state.visits, next.id],
     path: [...state.path, index],
@@ -218,9 +227,11 @@ export function audit(game: Game) {
     }
     for (const c of s.choices) {
       if (!ids.has(c.target)) issues.add("缺少目标 " + c.target);
-      if (c.effects?.length)
-        for (const error of validateEffects(c.effects, game.catalog, game.cast))
+      for (const batch of [c.effects, ...(c.characterEffects ?? [])]) {
+        if (!batch?.length) continue;
+        for (const error of validateEffects(batch, game.catalog, game.cast))
           issues.add(s.title + "：" + error);
+      }
     }
   }
   let complete = true;

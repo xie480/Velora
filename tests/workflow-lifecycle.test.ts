@@ -175,7 +175,13 @@ test("八阶段经真实 Workflow API 与 SQLite 完成 Finalize，道具路径�
   assert.equal(state.versions[0].finalized, true);
   // 经真实定稿读取运行图，验证道具转交、人物增量、存档和第二份快照的隔离。
   const { runtimeRoutes } = await import("../src/server/routes/runtime.js");
-  const { game } = await (await runtimeRoutes.request("/1")).json() as { game: Game };
+  // 旧引擎没有结算人物变化，不能把旧索引绑定到新场景，也不能覆盖原记录。
+  runtime.sqlite.prepare("INSERT INTO runtime_save(source, slot, path) VALUES ('1', 1, '[0]')").run();
+  runtime.sqlite.prepare("INSERT INTO runtime_text(source, path, body, line) VALUES ('1', '[]', '旧稿', '')").run();
+  const initial = await (await runtimeRoutes.request("/1")).json();
+  assert.deepEqual(initial.slots, {});
+  assert.deepEqual(initial.texts, {});
+  const game: Game = initial.game;
   const report = audit(game);
   assert.deepEqual(report.issues, []);
   const path = report.routes[state.blueprint.endings[0].id];
@@ -205,6 +211,8 @@ test("八阶段经真实 Workflow API 与 SQLite 完成 Finalize，道具路径�
   assert.deepEqual(replay(first.game, first.slots[1]), end);
   await post("/versions", { description: "未定稿", userNote: "", finalize: false }, 201);
   assert.equal((await runtimeRoutes.request("/3")).status, 409);
+  assert.deepEqual(runtime.sqlite.prepare("SELECT path FROM runtime_save WHERE source='1'").get(), { path: "[0]" });
+  assert.deepEqual(runtime.sqlite.prepare("SELECT body FROM runtime_text WHERE source='1'").get(), { body: "旧稿" });
   const frozen = JSON.stringify((await (await routes.request("/versions/1")).json() as { blueprint: Blueprint }).blueprint);
   const exported = await (await routes.request("/export")).json() as Blueprint;
   const preview = await (await routes.request("/import/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: "blueprint", data: exported }) })).json() as { valid: boolean };

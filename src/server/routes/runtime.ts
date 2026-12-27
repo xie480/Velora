@@ -57,11 +57,13 @@ runtimeRoutes.use("*", bodyLimit({ maxSize: 256 * 1024 }));
 
 /** 按不可变版本加载图；文字修改限定到已走路径，不泄露其他路线的剧情。 */
 function load(source: string) {
-  if (source === "harbor-v1") return harbor();
+  if (source === "harbor-v1") return { game: harbor(), source };
   const snapshot = getBlueprintVersion(Number(source));
   if (!snapshot.finalized)
     throw new WorkflowStoreError("只能试玩已定稿版本", 409);
-  return compileGame(snapshot.blueprint);
+  const game = compileGame(snapshot.blueprint);
+  // 外部仍按定稿号访问，内部将规则发生变化的进度、正文和通讯一起隔离。
+  return { game, source: game.replayVersion === 1 ? source : `v${game.replayVersion}:${source}` };
 }
 
 /** 合并当前场景的禁知信息与说话人禁语，供输入和输出共用。 */
@@ -175,8 +177,8 @@ runtimeRoutes.onError((error, c) => {
   return c.json({ error: "无法处理试玩数据，请检查本机数据库和定稿内容" }, 500);
 });
 runtimeRoutes.get("/:source", (c) => {
-  const source = sourceSchema.parse(c.req.param("source"));
-  const game = load(source);
+  const version = sourceSchema.parse(c.req.param("source"));
+  const { game, source } = load(version);
   const rows = sqlite
     .prepare("SELECT slot,path FROM runtime_save WHERE source=?")
     .all(source) as { slot: number; path: string }[];
@@ -186,9 +188,9 @@ runtimeRoutes.get("/:source", (c) => {
   return c.json({ game, slots, texts: readTexts(source) });
 });
 runtimeRoutes.post("/:source", async (c) => {
-  const source = sourceSchema.parse(c.req.param("source"));
+  const version = sourceSchema.parse(c.req.param("source"));
   const input = actionSchema.parse(await c.req.json());
-  const game = load(source);
+  const { game, source } = load(version);
   let state: Progress;
   try {
     state = replay(game, input.path);

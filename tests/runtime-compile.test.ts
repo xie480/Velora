@@ -78,6 +78,20 @@ test("按章节结算后触发分支，关联结局不能覆盖优先级与资�
     [true, false],
   );
   assert.equal(replay(game, [0, 0, 0]).scene, "secret");
+  // 调整清单顺序不应要求作者按顺序重新创建实体。
+  const later = structuredClone(branch);
+  later.id = "later";
+  const reordered = structuredClone(b);
+  reordered.criticalBranches.unshift(later);
+  const outline = structuredClone(b.workflowState.outlinePlans[0]);
+  outline.stageId = "branches";
+  outline.parentId = chapter.id;
+  outline.items = [branch, later].map(({ id }) => ({
+    id, kind: "criticalBranch", name: id, enabled: true, required: true,
+    purpose: "调查", relatedIds: [], source: "USER", userModified: false,
+  }));
+  reordered.workflowState.outlinePlans.push(outline);
+  assert.equal(replay(compileGame(reordered), [0]).scene, branch.id);
   chapter.content.stateEffects = [];
   assert.equal(replay(compileGame(b), [0, 1]).scene, "plain");
   assert.ok(
