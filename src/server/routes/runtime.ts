@@ -64,6 +64,20 @@ function load(source: string) {
   return compileGame(snapshot.blueprint);
 }
 
+/** 合并当前场景的禁知信息与说话人禁语，供输入和输出共用。 */
+function restrictedWords(game: Game, scene: ReturnType<typeof sceneAt>) {
+  const actor = game.cast.find((entry) => entry.id === scene.speaker);
+  return [
+    ...(scene.forbidden ?? []),
+    ...((actor?.content.forbiddenExpressions ?? []) as string[]),
+  ].filter(Boolean);
+}
+
+/** 判断一段文本是否含当前角色不得接收或说出的原文。 */
+function restricted(words: string[], value: string | undefined) {
+  return words.some((word) => value?.includes(word));
+}
+
 /** 从已访问节点检索同一角色的对白，限制传给模型的知识范围。 */
 export function writerContext(
   game: Game,
@@ -72,29 +86,34 @@ export function writerContext(
 ) {
   const scene = sceneAt(game, state.scene);
   const actor = game.cast.find((c) => c.id === scene.speaker);
+  const words = restrictedWords(game, scene);
+  /** 逐字段剔除禁知内容，保留同一条记忆中仍可使用的信息。 */
+  function allowed(value?: string) {
+    return restricted(words, value) ? undefined : value;
+  }
   const memory = state.visits
     .slice(0, -1)
     .flatMap((id, i) => {
       const previous = sceneAt(game, id);
       if (!actor || previous.speaker !== actor.id) return [];
       const saved = texts[JSON.stringify(state.path.slice(0, i))];
-      const line = saved?.line ?? previous.line;
-      const belief = saved?.spec?.belief;
+      const line = allowed(saved?.line ?? previous.line);
+      const belief = allowed(saved?.spec?.belief);
       return line || belief ? [{ line, belief }] : [];
     })
     .slice(-6);
   return {
-    title: scene.title,
-    location: scene.location,
-    outline: scene.body,
-    time: scene.time,
+    title: allowed(scene.title),
+    location: allowed(scene.location),
+    outline: allowed(scene.body),
+    time: allowed(scene.time),
     choices: options(game, state)
-      .filter((c) => c.visible && c.enabled)
+      .filter((c) => c.visible && c.enabled && allowed(c.label))
       .map((c) => c.label),
-    places: game.places,
-    character: actor?.name,
-    voice: actor?.content.speechStyle,
-    known: scene.known,
+    places: game.places?.filter(allowed),
+    character: allowed(actor?.name),
+    voice: allowed(actor?.content.speechStyle as string | undefined),
+    known: scene.known?.filter(allowed),
     memory,
   };
 }
@@ -115,20 +134,10 @@ export function checkText(
     return "地点没有在故事设定中声明";
   if ((draft.line || draft.spec?.message || draft.spec?.belief) && !actor)
     return "当前场景没有指定说话人";
-  const forbidden = [
-    ...(scene.forbidden ?? []),
-    ...((actor?.content.forbiddenExpressions ?? []) as string[]),
-  ];
-  if (
-    forbidden.some(
-      (word) =>
-        word &&
-        [draft.line, draft.spec?.message, draft.spec?.belief].some((value) =>
-          value?.includes(word),
-        ),
-    )
-  )
-    return "对白包含人物禁语或未获知信息";
+  const words = restrictedWords(game, scene);
+  const fields = [draft.line, ...Object.values(draft.spec ?? {})];
+  if (fields.some((value) => restricted(words, value)))
+    return "对白或规划包含人物禁语或未获知信息";
   return null;
 }
 
@@ -197,6 +206,9 @@ runtimeRoutes.post("/:source", async (c) => {
   }
   let draft = input.draft;
   if (input.action !== "edit") {
+    // 规划会被直接拼入提示，必须在请求模型前检查。
+    const violation = checkText(game, state, draft);
+    if (violation) return c.json({ error: violation }, 422);
     const plan = input.action === "plan";
     const context = writerContext(game, state, readTexts(source));
     const instruction = plan
@@ -235,6 +247,9 @@ runtimeRoutes.post("/:source", async (c) => {
             "INSERT INTO runtime_scene_spec(source,path,json) VALUES(?,?,?) ON CONFLICT(source,path) DO UPDATE SET json=excluded.json",
           )
           .run(source, path, JSON.stringify(draft.spec));
+      else
+        sqlite.prepare("DELETE FROM runtime_scene_spec WHERE source=? AND path=?")
+          .run(source, path);
     })();
   }
   return c.json(draft);

@@ -123,3 +123,31 @@ test("本机兼容服务生成规划和对白，候选稿不改写已保存内�
   const book = await (await runtimeRoutes.request(url)).json();
   assert.equal(book.texts["[1]"], undefined);
 });
+
+test("当前禁知信息不能通过旧记忆、规划、选项与论坛进入角色上下文", async () => {
+  const { writerContext, checkText } = await import("../src/server/routes/runtime.js");
+  const { replay, sceneAt } = await import("../src/shared/runtime.js");
+  const { harbor } = await import("../src/shared/harbor.js");
+  const game = harbor();
+  const state = replay(game, [0]);
+  const scene = sceneAt(game, state.scene);
+  const secret = "沉船名单";
+  scene.forbidden = [secret];
+  scene.body = secret;
+  scene.choices[0].label = secret;
+  const spec = { objective: "", time: "", location: "", message: "", post: secret, belief: "" };
+  const draft = { body: "夜航", line: "", spec };
+  const context = writerContext(game, state, { "[]": { body: "夜航", line: secret } });
+  assert.ok(!JSON.stringify(context).includes(secret));
+  assert.match(checkText(game, state, draft)!, /未获知/);
+});
+
+test("覆盖正文并移除规划后，重新读取不能复活旧消息", async () => {
+  const draft = { body: "船开了", line: "" };
+  const spec = { objective: "", time: "", location: "", message: "旧消息", post: "", belief: "" };
+  const edit = { action: "edit", path: [0] };
+  assert.equal((await send({ ...edit, draft: { ...draft, spec } })).status, 200);
+  assert.equal((await send({ ...edit, draft })).status, 200);
+  const { texts } = await (await runtimeRoutes.request(url)).json();
+  assert.deepEqual(texts["[0]"], draft);
+});
