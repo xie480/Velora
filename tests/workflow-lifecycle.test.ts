@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { allEntities, emptyContent, entityFields } from "../src/shared/workflow.js";
+import { audit, replay, type Game } from "../src/shared/runtime.js";
 import { itemPathBindings } from "../src/shared/workflowItems.js";
 import { applyRuleEffects, buildInitialRuleState, getRuleCatalog, type RuleEffect } from "../src/shared/workflowRules.js";
 import type { Blueprint, Content, WorkflowCommand, WorkflowEntity, WorkflowResponse } from "../src/shared/workflow.js";
@@ -172,6 +173,38 @@ test("八阶段经真实 Workflow API 与 SQLite 完成 Finalize，道具路径�
   await command({ type: "approveReview" }); await command({ type: "confirmStage", stageId: "review" });
   await post("/versions", { description: "完整八阶段蓝图", userNote: "模型响应为确定性测试夹具", finalize: true }, 201);
   assert.equal(state.versions[0].finalized, true);
+  // 经真实定稿读取运行图，验证道具转交、人物增量、存档和第二份快照的隔离。
+  const { runtimeRoutes } = await import("../src/server/routes/runtime.js");
+  const { game } = await (await runtimeRoutes.request("/1")).json() as { game: Game };
+  const report = audit(game);
+  assert.deepEqual(report.issues, []);
+  const path = report.routes[state.blueprint.endings[0].id];
+  const end = replay(game, path);
+  for (const actor of state.blueprint.characters)
+    assert.equal(end.rules.attributes[actor.id].trust, 30);
+  assert.equal(end.rules.inventory[state.blueprint.characters[0].id]["archive-note"], 1);
+  /** 将操作写入当前定稿，返回 HTTP 状态供断言。 */
+  async function persist(action: object) {
+    const response = await runtimeRoutes.request("/1", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(action),
+    });
+    return response.status;
+  }
+  assert.equal(await persist({ action: "save", path, slot: 1 }), 200);
+  assert.equal(await persist({ action: "save", path: [0, 1], slot: 1 }), 422);
+  const draft = { body: "档案室关门了。", line: "明天见。" };
+  assert.equal(await persist({ action: "edit", path: [], draft }), 200);
+  await post("/versions", { description: "第二份定稿", userNote: "", finalize: true }, 201);
+  const second = await (await runtimeRoutes.request("/2")).json();
+  assert.deepEqual(second.slots, {});
+  assert.deepEqual(second.texts, {});
+  const first = await (await runtimeRoutes.request("/1")).json();
+  assert.deepEqual(first.texts["[]"], draft);
+  assert.deepEqual(replay(first.game, first.slots[1]), end);
+  await post("/versions", { description: "未定稿", userNote: "", finalize: false }, 201);
+  assert.equal((await runtimeRoutes.request("/3")).status, 409);
   const frozen = JSON.stringify((await (await routes.request("/versions/1")).json() as { blueprint: Blueprint }).blueprint);
   const exported = await (await routes.request("/export")).json() as Blueprint;
   const preview = await (await routes.request("/import/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: "blueprint", data: exported }) })).json() as { valid: boolean };
