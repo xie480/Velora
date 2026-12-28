@@ -20,6 +20,7 @@ import {
   chatGPTCallbackRedirect,
   completeChatGPTAuthorization,
   getChatGPTAccessToken,
+  ChatGPTTokenError,
 } from "../services/chatgptOAuth.js";
 
 export const providerRoutes = new Hono();
@@ -196,8 +197,32 @@ providerRoutes.post("/models", async (context) => {
       const accessToken = await getChatGPTAccessToken(profile.id);
       const models = await listChatGPTModels(accessToken);
       return context.json({ models, modelCount: models.length });
-    } catch {
-      return context.json({ error: "无法读取 ChatGPT 账户模型目录，请检查登录状态和本机网络。" }, 502);
+    } catch (error) {
+      if (error instanceof ChatGPTTokenError) {
+        const status = error.reason === "NOT_AUTHORIZED" || error.reason === "SCOPE_MISSING"
+          ? 403
+          : error.reason === "REFRESH_TOKEN_MISSING" || error.reason === "REFRESH_REJECTED"
+            ? 401
+            : error.reason === "REFRESH_RATE_LIMITED"
+              ? 429
+              : error.reason === "REFRESH_UNAVAILABLE"
+                ? 503
+                : 502;
+        return context.json({ error: error.message, errorCode: `CHATGPT_${error.reason}` }, status);
+      }
+      const status = typeof error === "object" && error !== null && "status" in error
+        ? (error as { status?: unknown }).status
+        : undefined;
+      const message = status === 401
+        ? "ChatGPT 模型目录请求未接受当前令牌，请重新登录后重试。"
+        : status === 403
+          ? "ChatGPT 模型目录请求拒绝当前授权，请确认计划额度权限和账户资格。"
+          : status === 429
+            ? "ChatGPT 模型目录请求受限，请稍后重试。"
+            : typeof status === "number" && status >= 500
+              ? "ChatGPT 模型目录服务暂时不可用；授权状态已保留，请稍后重试。"
+              : "无法读取 ChatGPT 模型目录；请检查本机网络、登录状态和账户授权后重试。";
+      return context.json({ error: message, errorCode: "CHATGPT_MODEL_CATALOG_FAILED" }, 502);
     }
   }
 
@@ -256,7 +281,7 @@ providerRoutes.post("/profiles/:id/check", async (context) => {
       ok: true,
       modelCount: result.data.length,
       configuredModelCount: availableCount,
-      detail: `端点已响应，读取到 ${result.data.length} 个模型；其中 ${availableCount} 个与当前预设相符。`,
+      detail: `端点已响应，读取到 ${result.data.length} 个模型；其中 ${availableCount} 个与当前预设相符。此检查只请求 /models，不会调用模型生成，不能证明生成接口兼容。`,
     });
   } catch (error) {
     const status = typeof error === "object" && error !== null && "status" in error

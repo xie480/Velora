@@ -11,6 +11,7 @@ import Database from "better-sqlite3";
 import { databaseMigrations } from "../src/server/db/migrations.js";
 import { emptyContent, storyInputSchema } from "../src/shared/workflow.js";
 import type { Blueprint, WorkflowResponse } from "../src/shared/workflow.js";
+import { applyWorkflowCommand, beginGeneration, completeGeneration, createBlueprint } from "../src/shared/workflowEngine.js";
 
 let temporaryDirectory: string;
 let runtime: typeof import("../src/server/db/index.js");
@@ -172,6 +173,63 @@ test("Workflow API persists approvals, enforces CAS, and discards cancelled late
   assert.equal(state.blueprint.workflowState.activeGeneration, null);
   assert.equal(state.blueprint.storyBible.status, "PENDING_REVIEW");
   assert.match(state.blueprint.storyBible.reviewReasons.join(" "), /重启/);
+});
+
+test("首次确认基础设定自动规划人物一次，已编辑的空清单不被覆盖", async () => {
+  function approvedStoryBlueprint(): Blueprint {
+    const input = storyInputSchema.parse({
+      name: "港口谜案", genre: "悬疑", outline: "调查失踪与旧案之间的关系",
+      presetCharacters: ["Alice：失踪者的姐姐"], volumeChapterCounts: [1],
+    });
+    let blueprint = applyWorkflowCommand(createBlueprint(), { type: "updateStoryInput", input });
+    blueprint = completeGeneration(beginGeneration(blueprint, "story-bible", "story-fixture"), "story-bible", { content: completeStoryBible() }, "story-fixture");
+    return applyWorkflowCommand(blueprint, { type: "approveEntity", entityId: "story-bible" });
+  }
+
+  let state = store.getWorkflowResponse();
+  state = store.saveWorkingBlueprint(state.revision, approvedStoryBlueprint());
+  let requestCount = 0;
+  let capturedPrompt = "";
+  let resolveOutput: (value: unknown) => void = () => { throw new Error("No model task is waiting"); };
+  const routes = workflow.createWorkflowRoutes(async (prompt) => {
+    requestCount += 1;
+    capturedPrompt = prompt;
+    return await new Promise<unknown>((resolveResult) => { resolveOutput = resolveResult; });
+  });
+
+  const started = await routes.request("/commands", requestJson({ revision: state.revision, command: { type: "confirmStage", stageId: "story" } }));
+  assert.equal(started.status, 202);
+  state = await started.json() as WorkflowResponse;
+  assert.equal(state.blueprint.workflowState.stageConfirmations.story, true);
+  assert.equal(state.blueprint.workflowState.activeGeneration?.targetId, "outline-characters");
+  assert.equal(state.blueprint.workflowState.outlinePlans[0].status, "GENERATING");
+  assert.equal(requestCount, 1);
+  assert.match(capturedPrompt, /Alice/);
+
+  const duplicateWhileRunning = await routes.request("/commands", requestJson({ revision: state.revision, command: { type: "confirmStage", stageId: "story" } }));
+  assert.equal(duplicateWhileRunning.status, 409);
+  assert.equal(requestCount, 1);
+
+  resolveOutput({ items: [{ name: "Bob", kind: "character", source: "AI", purpose: "连接失踪事件与旧案", required: true, enabled: true, relatedIds: [] }] });
+  state = await waitUntilFinished(routes);
+  assert.deepEqual(state.blueprint.workflowState.outlinePlans[0].items.map((item) => item.name), ["Alice", "Bob"]);
+  const duplicateAfterCompletion = await routes.request("/commands", requestJson({ revision: state.revision, command: { type: "confirmStage", stageId: "story" } }));
+  assert.equal(duplicateAfterCompletion.status, 200);
+  state = await duplicateAfterCompletion.json() as WorkflowResponse;
+  assert.equal(requestCount, 1, "已确认的阶段不会重放 AI 请求");
+
+  const legacyInvalid = approvedStoryBlueprint();
+  legacyInvalid.workflowState.outlinePlans[0].status = "PENDING_REVIEW";
+  legacyInvalid.workflowState.outlinePlans[0].userModified = true;
+  legacyInvalid.workflowState.outlinePlans[0].revision = 1;
+  state = store.saveWorkingBlueprint(state.revision, legacyInvalid);
+  let legacyRequests = 0;
+  const legacyRoutes = workflow.createWorkflowRoutes(async () => { legacyRequests += 1; return { items: [] }; });
+  const legacyConfirm = await legacyRoutes.request("/commands", requestJson({ revision: state.revision, command: { type: "confirmStage", stageId: "story" } }));
+  assert.equal(legacyConfirm.status, 200);
+  state = await legacyConfirm.json() as WorkflowResponse;
+  assert.equal(state.blueprint.workflowState.activeGeneration, null);
+  assert.equal(legacyRequests, 0, "有用户修改痕迹的旧清单需要通过显式修复入口重试");
 });
 
 test("Workflow import requires validated confirmation and history preserves immutable parent chains", async () => {

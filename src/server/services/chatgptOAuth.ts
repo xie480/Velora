@@ -9,7 +9,7 @@ import {
 } from "node:crypto";
 import { sqlite } from "../db/index.js";
 import { decryptSecret, encryptSecret } from "./secretVault.js";
-import { getProviderProfileRow } from "./providerProfiles.js";
+import { getProviderProfileRow, type ProviderProfileRow } from "./providerProfiles.js";
 import { localApiPort } from "./config.js";
 
 const openAIssuer = "https://auth.openai.com";
@@ -71,6 +71,37 @@ interface OAuthTokenResponse {
   scope?: string;
 }
 
+const tokenErrorMessages = {
+  NOT_AUTHORIZED: "当前 ChatGPT 配置尚未完成登录，请先登录并授权计划额度使用。",
+  REFRESH_TOKEN_MISSING: "ChatGPT 登录已到期且没有刷新凭据，请重新登录。",
+  CREDENTIALS_UNREADABLE: "本机 ChatGPT 登录凭据无法解密，请保留数据库和密钥文件并重新登录。",
+  REFRESH_TIMEOUT: "ChatGPT 登录刷新超时，旧凭据已保留，请稍后重试。",
+  REFRESH_NETWORK: "无法连接 ChatGPT 登录刷新服务，旧凭据已保留，请检查本机网络后重试。",
+  REFRESH_REJECTED: "ChatGPT 刷新凭据已失效，请重新登录。",
+  INVALID_CLIENT: "ChatGPT 客户端配置未被接受，请检查该账号保存的客户端配置。",
+  REFRESH_RATE_LIMITED: "ChatGPT 登录刷新请求受限，旧凭据已保留，请稍后重试。",
+  REFRESH_UNAVAILABLE: "ChatGPT 登录刷新服务暂不可用，旧凭据已保留，请稍后重试。",
+  REFRESH_HTTP: "ChatGPT 登录刷新请求未成功，旧凭据已保留，请检查登录配置后重试。",
+  REFRESH_RESPONSE_INVALID: "ChatGPT 登录刷新返回了无效数据，未覆盖原有凭据，请稍后重试。",
+  SCOPE_MISSING: "当前 ChatGPT 登录未授予计划额度使用权限，请重新授权后再生成。",
+  IDENTITY_INVALID: "ChatGPT 登录刷新身份校验未通过，未覆盖原有凭据，请重新登录。",
+  ACCOUNT_CHANGED: "ChatGPT 登录状态或账号已变化，未覆盖现有凭据，请确认当前账号后重试。",
+  TOKEN_SAVE_FAILED: "本机 ChatGPT 登录数据无法读取或保存，旧凭据已保留，请检查本机数据库。",
+} as const;
+
+export type ChatGPTTokenErrorReason = keyof typeof tokenErrorMessages;
+
+/** Only these locally authored messages and an HTTP status may cross the model boundary. */
+export class ChatGPTTokenError extends Error {
+  readonly status?: number;
+
+  constructor(readonly reason: ChatGPTTokenErrorReason, status?: number) {
+    super(tokenErrorMessages[reason]);
+    this.name = "ChatGPTTokenError";
+    if (status !== undefined && Number.isInteger(status) && status >= 100 && status <= 599) this.status = status;
+  }
+}
+
 export type ChatGPTAuthError =
   | "access_denied"
   | "authorization_failed"
@@ -86,6 +117,7 @@ export interface ChatGPTCallbackResult {
 
 const pendingAuthorizations = new Map<string, PendingAuthorization>();
 let discoveryPromise: Promise<OidcDiscovery> | undefined;
+const tokenRefreshes = new Map<string, Promise<string>>();
 
 function getOrCreateHostId(): string {
   const key = "chatgpt_ext_agent_host_id";
@@ -162,14 +194,22 @@ export function beginChatGPTAuthorization(profileId: string, origin: string | un
   return makeAuthorizeUrl(pending, "Project Chronicle", idTokenHint, profile.chatgptEmail);
 }
 
+async function fetchIdentityMetadata(url: string): Promise<Response> {
+  const timeoutSignal = AbortSignal.timeout(8_000);
+  let response: Response;
+  try { response = await fetch(url, { redirect: "error", signal: timeoutSignal }); }
+  catch (error) { throw refreshTransportError(error, timeoutSignal); }
+  if (!response.ok) {
+    const reason = response.status === 429 ? "REFRESH_RATE_LIMITED" : response.status >= 500 ? "REFRESH_UNAVAILABLE" : "REFRESH_HTTP";
+    throw new ChatGPTTokenError(reason, response.status);
+  }
+  return response;
+}
+
 async function getOidcDiscovery(): Promise<OidcDiscovery> {
   if (!discoveryPromise) {
     discoveryPromise = (async () => {
-      const response = await fetch(`${openAIssuer}/.well-known/openid-configuration`, {
-        redirect: "error",
-        signal: AbortSignal.timeout(8_000),
-      });
-      if (!response.ok) throw new Error("OpenID discovery failed.");
+      const response = await fetchIdentityMetadata(`${openAIssuer}/.well-known/openid-configuration`);
       const discovery = (await response.json()) as OidcDiscovery;
       if (
         discovery.issuer !== openAIssuer ||
@@ -202,11 +242,7 @@ async function verifyIdentityToken(token: string, clientId: string, expectedNonc
   }
 
   const discovery = await getOidcDiscovery();
-  const response = await fetch(discovery.jwks_uri, {
-    redirect: "error",
-    signal: AbortSignal.timeout(8_000),
-  });
-  if (!response.ok) throw new Error("OpenID signing keys could not be loaded.");
+  const response = await fetchIdentityMetadata(discovery.jwks_uri);
   const jwks = (await response.json()) as JwkSet;
   const jwk = jwks.keys.find((key) => key.kid === header.kid && (!key.use || key.use === "sig"));
   if (!jwk) throw new Error("ID token signing key was not found.");
@@ -357,74 +393,150 @@ export function chatGPTCallbackRedirect(result: ChatGPTCallbackResult): string |
   return makeSettingsReturn(result.returnOrigin, result.profileId, result.error);
 }
 
-export async function getChatGPTAccessToken(profileId: string): Promise<string> {
-  const profile = getProviderProfileRow(profileId);
+function decryptStoredToken(ciphertext: string): string {
+  try { return decryptSecret(ciphertext); }
+  catch { throw new ChatGPTTokenError("CREDENTIALS_UNREADABLE"); }
+}
+
+function refreshTransportError(error: unknown, signal?: AbortSignal): ChatGPTTokenError {
+  const timeout = signal?.aborted || (error instanceof Error && error.name === "TimeoutError");
+  return new ChatGPTTokenError(timeout ? "REFRESH_TIMEOUT" : "REFRESH_NETWORK");
+}
+
+async function refreshHTTPError(response: Response): Promise<ChatGPTTokenError> {
+  if (response.status === 429) return new ChatGPTTokenError("REFRESH_RATE_LIMITED", response.status);
+  if (response.status >= 500) return new ChatGPTTokenError("REFRESH_UNAVAILABLE", response.status);
+  // OAuth descriptions can echo credentials. Read only known machine codes and discard the body.
+  let code: unknown;
+  try {
+    const body = await response.json() as { error?: unknown };
+    code = typeof body?.error === "string" ? body.error
+      : body?.error && typeof body.error === "object" && "code" in body.error ? body.error.code : undefined;
+  } catch { /* Non-JSON responses still retain their safe HTTP classification. */ }
+  if (code === "invalid_client") return new ChatGPTTokenError("INVALID_CLIENT", response.status);
+  if (typeof code === "string" && ["invalid_grant", "invalid_refresh_token", "token_expired", "refresh_token_expired", "refresh_token_invalidated", "refresh_token_reused"].includes(code)) {
+    return new ChatGPTTokenError("REFRESH_REJECTED", response.status);
+  }
+  return new ChatGPTTokenError("REFRESH_HTTP", response.status);
+}
+
+async function loadChatGPTAccessToken(profileId: string): Promise<string> {
+  let profile: ProviderProfileRow | undefined;
+  try { profile = getProviderProfileRow(profileId); }
+  catch { throw new ChatGPTTokenError("TOKEN_SAVE_FAILED"); }
   const scopes = new Set((profile?.chatgptScopes ?? "").split(/\s+/).filter(Boolean));
   if (
     !profile || profile.providerType !== "chatgpt_plan" ||
-    !profile.chatgptClientId || !profile.chatgptAccessTokenCiphertext ||
-    !scopes.has("chatgpt.tokens.use.direct")
+    !profile.chatgptClientId || !profile.chatgptAccessTokenCiphertext
   ) {
-    throw new Error("ChatGPT plan usage is not authorized for this profile.");
+    throw new ChatGPTTokenError("NOT_AUTHORIZED");
   }
+  if (!scopes.has("chatgpt.tokens.use.direct")) throw new ChatGPTTokenError("SCOPE_MISSING");
 
   if (profile.chatgptExpiresAt && profile.chatgptExpiresAt > Date.now() + 60_000) {
-    return decryptSecret(profile.chatgptAccessTokenCiphertext);
+    return decryptStoredToken(profile.chatgptAccessTokenCiphertext);
   }
   if (!profile.chatgptRefreshTokenCiphertext) {
-    throw new Error("ChatGPT refresh token is unavailable; sign in again.");
+    throw new ChatGPTTokenError("REFRESH_TOKEN_MISSING");
   }
 
   const tokenForm = new URLSearchParams({
     grant_type: "refresh_token",
     client_id: profile.chatgptClientId,
-    refresh_token: decryptSecret(profile.chatgptRefreshTokenCiphertext),
+    refresh_token: decryptStoredToken(profile.chatgptRefreshTokenCiphertext),
     resource,
   });
-  const response = await fetch(tokenEndpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
-    body: tokenForm,
-    redirect: "error",
-    signal: AbortSignal.timeout(10_000),
-  });
-  if (!response.ok) throw new Error("ChatGPT token refresh failed; sign in again.");
+  const timeoutSignal = AbortSignal.timeout(10_000);
+  let response: Response;
+  try {
+    response = await fetch(tokenEndpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+      body: tokenForm,
+      redirect: "error",
+      signal: timeoutSignal,
+    });
+  } catch (error) { throw refreshTransportError(error, timeoutSignal); }
+  if (!response.ok) throw await refreshHTTPError(response);
 
-  const tokens = (await response.json()) as OAuthTokenResponse;
-  if (!tokens.access_token || !Number.isFinite(tokens.expires_in) || !tokens.expires_in) {
-    throw new Error("ChatGPT token refresh response is incomplete.");
+  let payload: unknown;
+  try { payload = await response.json(); }
+  catch (error) {
+    if (timeoutSignal.aborted || (error instanceof Error && error.name === "TimeoutError")) throw refreshTransportError(error, timeoutSignal);
+    throw new ChatGPTTokenError("REFRESH_RESPONSE_INVALID");
+  }
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new ChatGPTTokenError("REFRESH_RESPONSE_INVALID");
+  const tokens = payload as OAuthTokenResponse;
+  if (typeof tokens.access_token !== "string" || !tokens.access_token.trim() || typeof tokens.expires_in !== "number" || !Number.isFinite(tokens.expires_in) || tokens.expires_in <= 0 ||
+    (tokens.scope !== undefined && typeof tokens.scope !== "string") ||
+    (tokens.refresh_token !== undefined && (typeof tokens.refresh_token !== "string" || !tokens.refresh_token.trim())) ||
+    (tokens.id_token !== undefined && (typeof tokens.id_token !== "string" || !tokens.id_token.trim()))) {
+    throw new ChatGPTTokenError("REFRESH_RESPONSE_INVALID");
   }
   const refreshedScopes = (tokens.scope ?? profile.chatgptScopes ?? "").split(/\s+/).filter(Boolean);
   if (!refreshedScopes.includes("chatgpt.tokens.use.direct")) {
-    throw new Error("ChatGPT plan usage permission is no longer granted.");
+    throw new ChatGPTTokenError("SCOPE_MISSING");
   }
 
   let idTokenCiphertext = profile.chatgptIdTokenCiphertext;
   if (tokens.id_token) {
-    const claims = await verifyIdentityToken(tokens.id_token, profile.chatgptClientId);
-    if (claims.sub !== profile.chatgptSubject) {
-      throw new Error("ChatGPT account identity changed during token refresh.");
+    let claims: IdentityClaims;
+    try { claims = await verifyIdentityToken(tokens.id_token, profile.chatgptClientId); }
+    catch (error) {
+      if (error instanceof ChatGPTTokenError) throw error;
+      if (error instanceof Error && error.name === "TimeoutError") throw refreshTransportError(error);
+      throw new ChatGPTTokenError("IDENTITY_INVALID");
     }
-    idTokenCiphertext = encryptSecret(tokens.id_token);
+    if (claims.sub !== profile.chatgptSubject) {
+      throw new ChatGPTTokenError("ACCOUNT_CHANGED");
+    }
+    try { idTokenCiphertext = encryptSecret(tokens.id_token); }
+    catch { throw new ChatGPTTokenError("CREDENTIALS_UNREADABLE"); }
   }
-  const refreshTokenCiphertext = tokens.refresh_token
-    ? encryptSecret(tokens.refresh_token)
-    : profile.chatgptRefreshTokenCiphertext;
+  let refreshTokenCiphertext: string;
+  let accessTokenCiphertext: string;
+  try {
+    refreshTokenCiphertext = tokens.refresh_token ? encryptSecret(tokens.refresh_token) : profile.chatgptRefreshTokenCiphertext;
+    accessTokenCiphertext = encryptSecret(tokens.access_token);
+  } catch { throw new ChatGPTTokenError("CREDENTIALS_UNREADABLE"); }
 
-  sqlite.prepare(`
-    UPDATE provider_profiles
-    SET chatgpt_scopes = ?, chatgpt_id_token_ciphertext = ?,
-        chatgpt_access_token_ciphertext = ?, chatgpt_refresh_token_ciphertext = ?,
-        chatgpt_expires_at = ?, updated_at = ?
-    WHERE id = ?
-  `).run(
-    refreshedScopes.join(" "),
-    idTokenCiphertext,
-    encryptSecret(tokens.access_token),
-    refreshTokenCiphertext,
-    Date.now() + Math.min(tokens.expires_in, 86_400) * 1_000,
-    Date.now(),
-    profileId,
-  );
+  let changes: number;
+  try {
+    const saved = sqlite.prepare(`
+      UPDATE provider_profiles
+      SET chatgpt_scopes = ?, chatgpt_id_token_ciphertext = ?,
+          chatgpt_access_token_ciphertext = ?, chatgpt_refresh_token_ciphertext = ?,
+          chatgpt_expires_at = ?, updated_at = ?
+      WHERE id = ? AND provider_type = 'chatgpt_plan' AND chatgpt_client_id = ?
+        AND chatgpt_subject IS ? AND chatgpt_refresh_token_ciphertext = ?
+        AND chatgpt_access_token_ciphertext = ?
+    `).run(
+      refreshedScopes.join(" "),
+      idTokenCiphertext,
+      accessTokenCiphertext,
+      refreshTokenCiphertext,
+      Date.now() + Math.min(tokens.expires_in, 86_400) * 1_000,
+      Date.now(),
+      profileId,
+      profile.chatgptClientId,
+      profile.chatgptSubject,
+      profile.chatgptRefreshTokenCiphertext,
+      profile.chatgptAccessTokenCiphertext,
+    );
+    changes = saved.changes;
+  } catch { throw new ChatGPTTokenError("TOKEN_SAVE_FAILED"); }
+  // A logout, new sign-in or another process's rotation supersedes this captured session.
+  if (changes !== 1) throw new ChatGPTTokenError("ACCOUNT_CHANGED");
   return tokens.access_token;
+}
+
+/** Share one refresh within this API process so a rotating token is never used twice concurrently. */
+export function getChatGPTAccessToken(profileId: string): Promise<string> {
+  const pending = tokenRefreshes.get(profileId);
+  if (pending) return pending;
+  const task = Promise.resolve().then(() => loadChatGPTAccessToken(profileId)).finally(() => {
+    if (tokenRefreshes.get(profileId) === task) tokenRefreshes.delete(profileId);
+  });
+  tokenRefreshes.set(profileId, task);
+  return task;
 }

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { contentSchemas, emptyContent, entityApprovalErrors, previewImport, storyInputSchema, validateBlueprintStructure } from "../src/shared/workflow.js";
+import { contentSchemas, emptyContent, entityApprovalErrors, migrateBlueprint, previewImport, storyInputSchema, storyInputToBibleIntent, validateBlueprintStructure } from "../src/shared/workflow.js";
+import type { Blueprint } from "../src/shared/workflow.js";
 import { createBlueprint } from "../src/shared/workflowEngine.js";
 
 test("基础 JSON 导入检查必填、未知字段和无效 JSON，不接受静默覆盖", () => {
@@ -44,6 +45,22 @@ test("Blueprint Schema Version、实体类型、ID 唯一性、悬空引用在�
   const cycle = structuredClone(blueprint);
   cycle.storyBible.dependencies = [cycle.storyBible.id];
   assert.equal(previewImport("blueprint", cycle).valid, false);
+});
+
+test("人物候选作为独立创作意图保存，并将旧 Blueprint v3 迁移到 v6", () => {
+  const input = storyInputSchema.parse({ candidateCharacters: ["Bob：掌握旧案线索"] });
+  assert.deepEqual(storyInputToBibleIntent(input).sourceCharacterCandidates, ["Bob：掌握旧案线索"]);
+
+  const current = createBlueprint();
+  const legacy = structuredClone(current) as unknown as { schemaVersion: number; storyInput: Record<string, unknown>; storyBible: { content: Record<string, unknown> } };
+  legacy.schemaVersion = 3;
+  Reflect.deleteProperty(legacy.storyInput, "candidateCharacters");
+  Reflect.deleteProperty(legacy.storyBible.content, "sourceCharacterCandidates");
+  const migrated = migrateBlueprint(legacy) as Blueprint;
+  assert.equal(migrated.schemaVersion, 6);
+  assert.deepEqual(migrated.storyInput.candidateCharacters, []);
+  assert.deepEqual(migrated.storyBible.content.sourceCharacterCandidates, []);
+  assert.equal(previewImport("blueprint", migrated).valid, true);
 });
 
 test("导入不能用 APPROVED 元数据掩盖空白实体", () => {

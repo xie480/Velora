@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
-import { FormField, StructuredField } from "../src/client/components/WorkflowFieldEditors.tsx";
+import { FormField, StructuredField, TextEntries } from "../src/client/components/WorkflowFieldEditors.tsx";
 import { fieldPresentation } from "../src/client/components/workflowFields.ts";
 import { emptyContent, entityFields, entityKinds, storyInputFields } from "../src/shared/workflow.js";
 import type { EntityKind, FieldDefinition, WorkflowEntity } from "../src/shared/workflow.js";
@@ -149,4 +149,29 @@ test("every story and entity field has help/example metadata and renders through
       }
     }
   });
+});
+
+test("text-list controls enforce the persisted item length and stop adding at capacity", () => {
+  withLocalStorage(() => {
+    for (const multiline of [false, true]) {
+      const html = renderToString(createElement(TextEntries, { label: "事件", value: Array.from({ length: 500 }, (_, index) => `事件 ${index}`), disabled: false, scope: `capacity-${multiline}`, example: "核对邮戳", multiline, onChange() {} }));
+      assert.equal((html.match(/maxLength="5000"/g) ?? []).length, 500);
+      assert.match(html, /<button class="quiet-button" type="button" disabled="">/);
+      assert.ok(html.includes("已达到项目上限"));
+    }
+  });
+});
+
+test("ending type keeps an unclassified draft visible and preserves an explicit selection", () => {
+  const field = entityFields.ending.find((candidate) => candidate.key === "endingType")!;
+  const render = (value: string) => renderToString(createElement(FormField, {
+    field, kind: "ending", value, disabled: false, candidates: [], scope: "ending-type-test",
+    onChange() { assert.fail("rendering must not choose an ending type"); },
+  }));
+  const draft = render("");
+  assert.match(draft, /<option value="" selected="">请选择结局类型<\/option>/);
+  assert.doesNotMatch(draft, /<option value="NORMAL" selected="">/);
+  const chosen = render("TRUE");
+  assert.match(chosen, /<option value="TRUE" selected="">/);
+  assert.doesNotMatch(chosen, /<option value="" selected="">/);
 });

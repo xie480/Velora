@@ -98,4 +98,87 @@ export const databaseMigrations = [
       END;
     `,
   },
+  {
+    id: "0004_workflow_script_library",
+    sql: `
+      CREATE TABLE IF NOT EXISTS workflow_scripts (
+        id TEXT PRIMARY KEY NOT NULL,
+        title TEXT NOT NULL,
+        current_stage TEXT NOT NULL,
+        blueprint_json TEXT NOT NULL CHECK (json_valid(blueprint_json)),
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      -- Keep original immutable snapshot rows and their JSON bytes untouched.
+      CREATE TABLE IF NOT EXISTS workflow_version_scripts (
+        version INTEGER PRIMARY KEY NOT NULL REFERENCES workflow_versions(version),
+        script_id TEXT NOT NULL REFERENCES workflow_scripts(id)
+      );
+      CREATE INDEX IF NOT EXISTS workflow_version_scripts_script_version
+        ON workflow_version_scripts (script_id, version DESC);
+
+      CREATE TRIGGER IF NOT EXISTS workflow_version_scripts_no_update
+      BEFORE UPDATE ON workflow_version_scripts
+      BEGIN
+        SELECT RAISE(ABORT, 'Blueprint snapshot ownership is immutable');
+      END;
+      CREATE TRIGGER IF NOT EXISTS workflow_version_scripts_no_delete
+      BEFORE DELETE ON workflow_version_scripts
+      BEGIN
+        SELECT RAISE(ABORT, 'Blueprint snapshot ownership is immutable');
+      END;
+      CREATE TRIGGER IF NOT EXISTS workflow_versions_assign_script
+      AFTER INSERT ON workflow_versions
+      BEGIN
+        INSERT INTO workflow_version_scripts (version, script_id)
+          SELECT NEW.version, value FROM app_meta WHERE key = 'workflow_active_script';
+      END;
+    `,
+  },
+  {
+    id: "0005_preserve_legacy_workflow_script",
+    sql: `
+      -- Expand-only backfill: neither working revisions nor old snapshots are rewritten.
+      INSERT OR IGNORE INTO workflow_scripts (id, title, current_stage, blueprint_json, created_at, updated_at)
+        SELECT 'script-legacy',
+          COALESCE(NULLIF(json_extract(blueprint_json, '$.metadata.title'), ''), '未命名剧本'),
+          COALESCE(json_extract(blueprint_json, '$.workflowState.currentStage'), 'story'),
+          blueprint_json,
+          COALESCE(CAST((julianday(json_extract(blueprint_json, '$.metadata.createdAt')) - 2440587.5) * 86400000 AS INTEGER), updated_at),
+          updated_at
+        FROM workflow_working WHERE id = 'working';
+      INSERT OR IGNORE INTO workflow_scripts (id, title, current_stage, blueprint_json, created_at, updated_at)
+        SELECT 'script-legacy',
+          COALESCE(NULLIF(json_extract(blueprint_json, '$.metadata.title'), ''), '未命名剧本'),
+          COALESCE(json_extract(blueprint_json, '$.workflowState.currentStage'), 'story'),
+          blueprint_json, created_at, created_at
+        FROM workflow_versions ORDER BY version DESC LIMIT 1;
+      INSERT OR IGNORE INTO app_meta (key, value)
+        SELECT 'workflow_active_script', id FROM workflow_scripts WHERE id = 'script-legacy';
+      INSERT OR IGNORE INTO workflow_version_scripts (version, script_id)
+        SELECT version, 'script-legacy' FROM workflow_versions
+        WHERE EXISTS (SELECT 1 FROM workflow_scripts WHERE id = 'script-legacy');
+    `,
+  },
+  {
+    id: "runtime_save_text_v1",
+    sql: `
+      CREATE TABLE IF NOT EXISTS runtime_save (
+        source TEXT NOT NULL, slot INTEGER NOT NULL, path TEXT NOT NULL,
+        PRIMARY KEY (source, slot)
+      );
+      CREATE TABLE IF NOT EXISTS runtime_text (
+        source TEXT NOT NULL, path TEXT NOT NULL, body TEXT NOT NULL, line TEXT NOT NULL,
+        PRIMARY KEY (source, path)
+      );
+    `,
+  },
+  {
+    id: "runtime_scene_spec_v1",
+    sql: `CREATE TABLE IF NOT EXISTS runtime_scene_spec (
+      source TEXT NOT NULL, path TEXT NOT NULL, json TEXT NOT NULL,
+      PRIMARY KEY (source, path)
+    );`,
+  },
 ] as const;

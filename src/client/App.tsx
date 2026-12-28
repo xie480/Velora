@@ -1,28 +1,19 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
-  ArrowDownRight,
-  ArrowRight,
-  BookOpen,
   CheckCircle2,
   CircleAlert,
   Clock3,
   Cpu,
-  Database,
-  GitBranch,
   KeyRound,
   Layers3,
-  Network,
   RefreshCw,
-  Settings2,
   ShieldCheck,
   Sparkles,
   X,
 } from "lucide-react";
 import type { DiagnosticGroup, DiagnosticItem, DiagnosticReport } from "../shared/diagnostics";
-import { NarrativePreview } from "./components/NarrativePreview";
-import { ProviderSettings } from "./components/ProviderSettings";
-const WorkflowWorkbench = lazy(() => import("./components/WorkflowWorkbench").then((module) => ({ default: module.WorkflowWorkbench })));
+import { NarrativeShell } from "./components/NarrativeShell";
 
 const frontendItems: DiagnosticItem[] = [
   {
@@ -37,7 +28,7 @@ const frontendItems: DiagnosticItem[] = [
     label: "React Flow",
     group: "local",
     state: "connected",
-    detail: "叙事图画布已挂载，节点与连线由 React Flow 绘制。",
+    detail: "叙事图依赖已配置；当前前置创作使用结构化规划视图。",
   },
   {
     id: "svg-icons",
@@ -379,169 +370,8 @@ function DiagnosticsDialog({
 export function App() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const closeDiagnostics = useCallback(() => setDialogOpen(false), []);
-  const [activeView, setActiveView] = useState<"overview" | "providers" | "workflow">(() => {
-    const view = new URLSearchParams(window.location.search).get("view");
-    return view === "providers" || view === "workflow" ? view : "overview";
-  });
-
-  return (
-    <div className="app-shell">
-      <aside className="sidebar">
-        <a className="brand" href="#top" aria-label="Project Chronicle 总览" onClick={(event) => { event.preventDefault(); setActiveView("overview"); }}>
-          <span className="brand__symbol" aria-hidden="true">
-            <svg viewBox="0 0 40 40" fill="none">
-              <path d="M7 11.5h10.4c3 0 5.4 2.4 5.4 5.4v11.6H12.4A5.4 5.4 0 0 1 7 23.1V11.5Z" />
-              <path d="M33 11.5H22.6c-3 0-5.4 2.4-5.4 5.4v11.6h10.4a5.4 5.4 0 0 0 5.4-5.4V11.5Z" />
-              <path d="M12 17.5h5m6 0h5M12 22.5h5m6 0h5" />
-            </svg>
-          </span>
-          <span className="brand__copy"><strong>CHRONICLE</strong><span>NARRATIVE ATELIER</span></span>
-        </a>
-
-        <div className="sidebar-label">工作空间</div>
-        <nav className="sidebar-nav" aria-label="主导航">
-          <button className={`nav-item nav-item--button ${activeView === "overview" ? "nav-item--active" : ""}`} type="button" onClick={() => setActiveView("overview")} aria-current={activeView === "overview" ? "page" : undefined}>
-            <Layers3 size={17} aria-hidden="true" /><span>创作总览</span><span className="nav-item__edge" />
-          </button>
-          <button className={`nav-item nav-item--button ${activeView === "workflow" ? "nav-item--active" : ""}`} type="button" onClick={() => setActiveView("workflow")} aria-current={activeView === "workflow" ? "page" : undefined} aria-label="前置创作 Workflow">
-            <GitBranch size={17} aria-hidden="true" /><span>前置创作</span><ArrowRight size={14} className="nav-item__arrow" aria-hidden="true" />
-          </button>
-          <button className={`nav-item nav-item--button ${activeView === "providers" ? "nav-item--active" : ""}`} type="button" onClick={() => setActiveView("providers")} aria-current={activeView === "providers" ? "page" : undefined}>
-            <Settings2 size={17} aria-hidden="true" /><span>模型与 API</span><ArrowRight size={14} className="nav-item__arrow" aria-hidden="true" />
-          </button>
-          <button className="nav-item nav-item--button" type="button" onClick={() => setDialogOpen(true)}>
-            <Cpu size={17} aria-hidden="true" /><span>技术环境</span><ArrowRight size={14} className="nav-item__arrow" aria-hidden="true" />
-          </button>
-        </nav>
-
-        <div className="sidebar-divider" />
-        <div className="sidebar-note">
-          <span className="sidebar-note__icon"><BookOpen size={16} aria-hidden="true" /></span>
-          <span className="eyebrow">YOUR STORY, YOUR SPACE</span>
-          <p>从一个世界观开始，把灵感编织成可游玩的故事。</p>
-          <span className="sidebar-note__line" />
-        </div>
-
-        <div className="sidebar-bottom">
-          <span className="local-indicator"><span />仅限本机</span>
-          <button className="sidebar-settings" type="button" onClick={() => setDialogOpen(true)}>
-            <Activity size={16} aria-hidden="true" />环境状态<ArrowRight size={14} aria-hidden="true" />
-          </button>
-          <span className="sidebar-version">PROJECT CHRONICLE <span>0.1.0</span></span>
-        </div>
-      </aside>
-
-      <main className="main-area" id="top">
-        <header className="topbar">
-          <div className="breadcrumb"><span>工作空间</span><span className="breadcrumb__slash">/</span><strong>{activeView === "providers" ? "模型与 API" : activeView === "workflow" ? "前置创作 Workflow" : "创作总览"}</strong></div>
-          <div className="topbar__actions">
-            <span className="privacy-tag"><ShieldCheck size={14} aria-hidden="true" />本地优先</span>
-            <span className="topbar__divider" />
-            <button className="avatar-button" type="button" onClick={() => setDialogOpen(true)} aria-label="查看本机环境">
-              <Activity size={16} aria-hidden="true" />
-            </button>
-          </div>
-        </header>
-
-        {activeView === "workflow" ? <Suspense fallback={<div className="page-content" role="status" aria-live="polite">正在准备前置创作工作台…</div>}><WorkflowWorkbench onOpenProviders={() => setActiveView("providers")} /></Suspense> : activeView === "providers" ? <ProviderSettings /> : (
-        <div className="page-content" id="overview">
-          <section className="welcome-band">
-            <div className="welcome-band__grid" aria-hidden="true" />
-            <div className="welcome-band__glow" aria-hidden="true" />
-            <div className="welcome-copy">
-              <div className="welcome-overline"><span />LOCAL STORY STUDIO <span className="welcome-overline__rule" /></div>
-              <h1>让故事，沿着自己的<br /><em>脉络生长。</em></h1>
-              <p>结构化创作、智能生成与确定性叙事运行时，<br className="desktop-break" />为你的下一个故事准备好了空间。</p>
-              <button className="primary-button" type="button" onClick={() => setDialogOpen(true)}>
-                <Activity size={17} aria-hidden="true" />
-                检查技术栈与环境
-                <ArrowRight size={16} aria-hidden="true" />
-              </button>
-              <span className="welcome-hint">首次启动建议先检查本机依赖与 AI 服务连接</span>
-            </div>
-            <div className="welcome-art" aria-hidden="true">
-              <div className="welcome-art__orbit welcome-art__orbit--outer" />
-              <div className="welcome-art__orbit welcome-art__orbit--inner" />
-              <div className="welcome-art__axis welcome-art__axis--one" />
-              <div className="welcome-art__axis welcome-art__axis--two" />
-              <svg viewBox="0 0 440 320" fill="none">
-                <defs>
-                  <linearGradient id="route-gradient" x1="48" y1="160" x2="394" y2="160" gradientUnits="userSpaceOnUse">
-                    <stop stopColor="#72DDC9" />
-                    <stop offset=".54" stopColor="#A79BFF" />
-                    <stop offset="1" stopColor="#E6B477" />
-                  </linearGradient>
-                  <filter id="route-glow" x="-50%" y="-50%" width="200%" height="200%">
-                    <feGaussianBlur stdDeviation="5" result="blur" />
-                    <feComposite in="SourceGraphic" in2="blur" operator="over" />
-                  </filter>
-                </defs>
-                <path className="welcome-art__route welcome-art__route--ghost" d="M43 163C102 163 97 83 157 83s50 80 109 80 53-65 112-65" />
-                <path className="welcome-art__route welcome-art__route--main" d="M43 163C102 163 97 242 157 242s50-79 109-79 53 66 112 66" />
-                <path className="welcome-art__route welcome-art__route--branch" d="M266 163c55 0 51-105 111-105" />
-                {[
-                  [43, 163, "teal"], [157, 83, "violet"], [157, 242, "violet"],
-                  [266, 163, "teal"], [378, 58, "gold"], [378, 228, "gold"],
-                ].map(([x, y, tone], index) => (
-                  <g className={`welcome-art__node welcome-art__node--${tone} welcome-art__node--${index}`} key={`${x}-${y}`}>
-                    <circle cx={Number(x)} cy={Number(y)} r="17" className="welcome-art__node-ring" />
-                    <circle cx={Number(x)} cy={Number(y)} r="5" className="welcome-art__node-core" />
-                  </g>
-                ))}
-              </svg>
-              <span className="art-label art-label--top">CANON</span>
-              <span className="art-label art-label--middle">CHOICE</span>
-              <span className="art-label art-label--bottom">ENDING</span>
-              <span className="welcome-art__coordinates">NARRATIVE SYSTEM / 001</span>
-            </div>
-            <div className="welcome-index" aria-hidden="true">01 <span>/</span> 07</div>
-          </section>
-
-          <section className="section-heading">
-            <div>
-              <span className="eyebrow">THE CREATION SPACE</span>
-              <h2>故事工作台</h2>
-            </div>
-            <span className="section-heading__note"><span />准备开始</span>
-          </section>
-
-          <div className="workspace-grid">
-            <NarrativePreview />
-            <section className="panel readiness-panel" aria-labelledby="readiness-title">
-              <div className="panel-heading">
-                <div>
-                  <span className="eyebrow">FOUNDATION</span>
-                  <h2 id="readiness-title">创作基底</h2>
-                </div>
-                <span className="readiness-panel__seal"><ShieldCheck size={16} aria-hidden="true" /></span>
-              </div>
-              <div className="readiness-intro">
-                <div className="readiness-ring"><span><Network size={18} aria-hidden="true" /></span></div>
-                <div><strong>本机叙事引擎</strong><span>单用户 · 本地数据 · 可选 AI 服务</span></div>
-              </div>
-              <div className="capability-list">
-                <div><span className="capability-icon capability-icon--teal"><Database size={15} aria-hidden="true" /></span><span><strong>SQLite 内容库</strong><small>项目数据与向量源数据</small></span><ArrowDownRight size={14} aria-hidden="true" /></div>
-                <div><span className="capability-icon capability-icon--violet"><GitBranch size={15} aria-hidden="true" /></span><span><strong>USearch HNSW</strong><small>本地近似最近邻检索</small></span><ArrowDownRight size={14} aria-hidden="true" /></div>
-                <div><span className="capability-icon capability-icon--gold"><Sparkles size={15} aria-hidden="true" /></span><span><strong>模型接入层</strong><small>兼容中转与独立 Embedding</small></span><ArrowDownRight size={14} aria-hidden="true" /></div>
-              </div>
-              <button className="text-button" type="button" onClick={() => setDialogOpen(true)}>
-                查看连接状态<ArrowRight size={15} aria-hidden="true" />
-              </button>
-            </section>
-          </div>
-
-          <section className="launch-strip">
-            <span className="launch-strip__icon"><BookOpen size={18} aria-hidden="true" /></span>
-            <div><strong>一个故事，从一个清晰的世界开始。</strong><span>环境检查完成后，即可初始化你的第一个创作项目。</span></div>
-            <button className="quiet-button" type="button" onClick={() => setActiveView("workflow")}><GitBranch size={14} aria-hidden="true" />开始前置创作<ArrowRight size={14} aria-hidden="true" /></button>
-            <span className="launch-strip__meta"><span />PRIVATE WORKSPACE</span>
-          </section>
-
-          <footer className="page-footer"><span>PROJECT CHRONICLE</span><span>项目数据本地保存 · AI 请求发送至你配置的服务</span><span>V 0.1.0</span></footer>
-        </div>
-        )}
-      </main>
-      <DiagnosticsDialog open={dialogOpen} onClose={closeDiagnostics} />
-    </div>
-  );
+  return <>
+    <NarrativeShell onOpenDiagnostics={() => setDialogOpen(true)} />
+    <DiagnosticsDialog open={dialogOpen} onClose={closeDiagnostics} />
+  </>;
 }
