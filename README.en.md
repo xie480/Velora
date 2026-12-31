@@ -1,6 +1,6 @@
-# Project Chronicle
+<h1 align="center">Project Chronicle</h1>
 
-[简体中文](README.md) · [English](README.en.md)
+<p align="center"><a href="README.md">简体中文</a> · <strong>English</strong></p>
 
 A local, single-user narrative creation workbench. Current functionality includes an eight-stage pre-production Workflow, versioned Game Blueprint, a React/Vite creation home page, a playable theater and React Flow route map, a local Hono API, local SQLite/Drizzle persistence, USearch HNSW probing, and model-service configuration and connectivity checks.
 

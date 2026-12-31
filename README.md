@@ -1,6 +1,6 @@
-# Project Chronicle
+<h1 align="center">Project Chronicle</h1>
 
-[简体中文](README.md) · [English](README.en.md)
+<p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
 
 本地单人叙事创作工作台。当前包括八阶段前置创作 Workflow、版本化 Game Blueprint、React/Vite 创作首页、试玩剧场和 React Flow 路线图、Hono 本机 API、SQLite/Drizzle 本地保存、USearch HNSW 探测，以及模型服务配置和连接检查。
 
